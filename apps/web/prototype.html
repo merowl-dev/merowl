@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Merowl · 交互原型</title>
+    <script>
+      let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      try {
+        theme = localStorage.getItem('authnexus.theme') || theme
+      } catch {}
+      document.documentElement.dataset.theme = theme
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="overlay-layer" class="anx-overlay-layer"></div>
+    <div
+      id="toast-layer"
+      class="anx-toast-layer"
+      role="region"
+      aria-live="polite"
+      aria-label="操作通知"
+    ></div>
+    <script type="module" src="/src/prototype/main.ts"></script>
+  </body>
+</html>

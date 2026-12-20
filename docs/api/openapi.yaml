@@ -1,0 +1,5253 @@
+openapi: 3.1.1
+info:
+  title: Merowl 后台 · 身份、空间及本地仓库
+  version: 0.1.0-draft
+  description: 存活及 M1-02 身份路由已接入，仍需核验全部边界。会话为同源 Cookie，所有浏览器写请求还须通过 Origin 校验。
+servers:
+  - url: /
+security:
+  - session: []
+paths:
+  /api/health/live:
+    get:
+      operationId: getLiveness
+      summary: 仅验证 HTTP 服务存活
+      security: []
+      responses:
+        '200':
+          description: 不代表数据库、队列或模型就绪
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, status]
+                properties:
+                  service: { const: merowl-api }
+                  status: { const: ok }
+              example: { service: merowl-api, status: ok }
+  /api/v1/setup/status:
+    get:
+      operationId: getSetupStatus
+      summary: 检查是否已初始化
+      security: []
+      responses:
+        '200':
+          description: 只返回初始化状态
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [initialized]
+                properties:
+                  initialized: { type: boolean }
+              example: { initialized: false }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/setup:
+    post:
+      operationId: initializeInstance
+      summary: 一次性创建管理员与默认空间，不自动登录
+      security:
+        - setupCredential: []
+      parameters:
+        - $ref: '#/components/parameters/WebRequest'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, workspaceName]
+              properties:
+                login: { $ref: '#/components/schemas/LoginName' }
+                email: { type: string, format: email, maxLength: 254 }
+                password: { $ref: '#/components/schemas/NewPassword' }
+                workspaceName: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
+      responses:
+        '201':
+          description: 初始化成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [initialized, workspaceId]
+                properties:
+                  initialized: { const: true }
+                  workspaceId: { $ref: '#/components/schemas/Id' }
+              example: { initialized: true, workspaceId: '10000000-0000-4000-8000-000000000001' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Limited' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: 以用户名或邮箱建立本地会话
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/WebRequest'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, identifier, password]
+              additionalProperties: false
+              properties:
+                kind: { type: string, enum: [login, email] }
+                identifier: { type: string, minLength: 1, maxLength: 254 }
+                password: { type: string, minLength: 1, maxLength: 128, writeOnly: true }
+              allOf:
+                - if:
+                    properties:
+                      kind: { const: login }
+                  then:
+                    properties:
+                      identifier: { $ref: '#/components/schemas/LoginName' }
+                  else:
+                    properties:
+                      identifier: { type: string, format: email }
+            example: { kind: login, identifier: maintainer, password: '<本地登录密码>' }
+      responses:
+        '200':
+          description: 新会话，替换当前浏览器旧 Cookie
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Limited' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/auth/session:
+    get:
+      operationId: getSession
+      summary: 获取当前身份及绝对截止时间，不刷新空闲期限
+      responses:
+        '200':
+          description: 当前用户，不包含令牌
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              example:
+                userId: '20000000-0000-4000-8000-000000000002'
+                login: maintainer
+                systemAdmin: true
+                expiresAt: '2026-12-19T16:00:00Z'
+        '401': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: 撤销当前会话，无 Cookie 时也清理并返回 204
+      security:
+        - session: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '204': { $ref: '#/components/responses/SignedOut' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/auth/logout-all:
+    post:
+      operationId: logoutAll
+      summary: 复核密码后撤销本人所有会话
+      parameters:
+        - $ref: '#/components/parameters/WebRequest'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currentPassword]
+              properties:
+                currentPassword: { type: string, minLength: 1, maxLength: 128, writeOnly: true }
+      responses:
+        '204': { $ref: '#/components/responses/SignedOut' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Limited' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/auth/password:
+    put:
+      operationId: changePassword
+      summary: 修改本人密码并撤销所有会话
+      parameters:
+        - $ref: '#/components/parameters/WebRequest'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string, minLength: 1, maxLength: 128, writeOnly: true }
+                newPassword: { $ref: '#/components/schemas/NewPassword' }
+      responses:
+        '204': { $ref: '#/components/responses/SignedOut' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Limited' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/workspaces:
+    get:
+      operationId: listWorkspaces
+      summary: 列出本人有效工作空间
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: 先过滤成员资格再分页
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Workspace' }
+                  nextCursor: { type: [string, 'null'] }
+              example:
+                items:
+                  - id: '10000000-0000-4000-8000-000000000001'
+                    name: 个人工作空间
+                    role: owner
+                nextCursor: null
+        '401': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/workspaces/{workspaceId}/me:
+    get:
+      operationId: getMembership
+      summary: 读取本人的空间角色及空间级界面提示
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: 权限列表不替代服务端对具体仓库的授权检查
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workspace, permissions]
+                properties:
+                  workspace: { $ref: '#/components/schemas/Workspace' }
+                  permissions:
+                    type: array
+                    uniqueItems: true
+                    items: { type: string }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/system/diagnostics:
+    get:
+      operationId: getDiagnostics
+      summary: 实例管理员读取脱敏依赖状态
+      responses:
+        '200':
+          description: 可读取诊断时，组件故障也返回 200 并在 checks 逐项标明
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [checks]
+                properties:
+                  checks:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [name, status]
+                      properties:
+                        name: { type: string }
+                        status: { enum: [ok, unavailable, unconfigured, unknown] }
+              example:
+                checks:
+                  - { name: postgres, status: ok }
+                  - { name: model, status: unconfigured }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/workspaces/{workspaceId}/projects:
+    get:
+      operationId: listProjects
+      summary: 读取当前工作空间的项目
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+      responses:
+        '200':
+          description: 当前试点返回完整列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Project' } }
+                  nextCursor: { type: 'null' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createProject
+      summary: 在授权空间中创建项目
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/WebRequest'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        '201':
+          description: 新建项目
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/workspaces/{workspaceId}/repositories:
+    get:
+      operationId: listRepositories
+      summary: 列出当前空间的项目、授权挂载和接入状态
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+      responses:
+        '200':
+          description: 不返回宿主绝对路径
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projects, mounts, items]
+                properties:
+                  projects: { type: array, items: { $ref: '#/components/schemas/Project' } }
+                  mounts: { type: array, items: { type: string } }
+                  items: { type: array, items: { $ref: '#/components/schemas/Repository' } }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: connectRepository
+      summary: 按挂载标识登记本地 Git 只读接入
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/WebRequest'
+        - { name: Idempotency-Key, in: header, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [projectId, mountKey, ref]
+              additionalProperties: false
+              properties:
+                projectId: { $ref: '#/components/schemas/Id' }
+                mountKey: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$' }
+                ref: { type: string, maxLength: 180, pattern: '^(?!.*\.\.)(?!.*//)(?!.*[./]$)[A-Za-z0-9_][A-Za-z0-9_./-]*$' }
+            example: { projectId: '40000000-0000-4000-8000-000000000001', mountKey: demo, ref: HEAD }
+      responses:
+        '202':
+          description: 已入队，提交号在执行器解析完成后可见
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repoId, taskId]
+                properties:
+                  repoId: { $ref: '#/components/schemas/Id' }
+                  taskId: { $ref: '#/components/schemas/Id' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}:
+    get:
+      operationId: getRepository
+      summary: 查询仓库和当前绑定世代
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/RepoId'
+      responses:
+        '200':
+          description: 仓库详情
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Repository' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      operationId: unlinkRepository
+      summary: 立即撤销绑定并清除派生清单，不删除源目录
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/RepoId'
+        - $ref: '#/components/parameters/WebRequest'
+        - { name: If-Match, in: header, required: true, schema: { type: string } }
+      responses:
+        '204': { description: 已同步撤销，旧任务不可重新提交 }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/tasks/{taskId}:
+    get:
+      operationId: getRepositoryTask
+      summary: 查询本地仓库接入任务
+      parameters:
+        - $ref: '#/components/parameters/WorkspaceId'
+        - $ref: '#/components/parameters/RepoId'
+        - { name: taskId, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200':
+          description: 查看接入进度
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [taskId, status, stage, failure, reportId]
+                properties:
+                  taskId: { $ref: '#/components/schemas/Id' }
+                  status: { $ref: '#/components/schemas/IndexState' }
+                  stage: { enum: [connect, index] }
+                  failure: { type: [string, 'null'] }
+                  reportId: { type: 'null' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/indexes:
+    post:
+      operationId: createCodeIndex
+      summary: 显式同意本地保存源码并创建索引任务
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/RepoId'
+      - $ref: '#/components/parameters/WebRequest'
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '202':
+          description: 显式同意本地保存源码并创建索引任务
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - taskId
+                properties:
+                  taskId:
+                    $ref: '#/components/schemas/Id'
+          headers:
+            Location:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - includeSource
+              - ref
+              properties:
+                includeSource:
+                  const: true
+                ref:
+                  type: string
+                  maxLength: 180
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots:
+    get:
+      operationId: listSnapshots
+      summary: 列出可回查的提交快照
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/RepoId'
+      responses:
+        '200':
+          description: 列出可回查的提交快照
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - current
+                - history
+                properties:
+                  current:
+                    oneOf:
+                    - $ref: '#/components/schemas/Id'
+                    - type: 'null'
+                  history:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CodeVersion'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/tree:
+    get:
+      operationId: listSnapshotFiles
+      summary: 读取指定快照文件清单
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/RepoId'
+      - name: snapshotId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: 读取指定快照文件清单
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CodeFile'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/search:
+    post:
+      operationId: searchInSnapshot
+      summary: 按路径、定义、调用候选或正文检索
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/RepoId'
+      - name: snapshotId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '200':
+          description: 按路径、定义、调用候选或正文检索
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - truncated
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - fileId
+                      - path
+                      - line
+                      - endLine
+                      - preview
+                      properties:
+                        fileId:
+                          $ref: '#/components/schemas/Id'
+                        path:
+                          type: string
+                        line:
+                          type: integer
+                          minimum: 1
+                        endLine:
+                          type: integer
+                          minimum: 1
+                        preview:
+                          type: string
+                  truncated:
+                    type: boolean
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - query
+              - kind
+              properties:
+                query:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                kind:
+                  enum:
+                  - path
+                  - text
+                  - call
+                  - symbol
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/files/{fileId}:
+    get:
+      operationId: readSnapshotFile
+      summary: 读取快照文件与符号
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/RepoId'
+      - name: snapshotId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: 读取快照文件与符号
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/CodeFile'
+                - type: object
+                  required:
+                  - content
+                  - commit
+                  - symbols
+                  properties:
+                    content:
+                      type:
+                      - string
+                      - 'null'
+                    commit:
+                      type: string
+                    symbols:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/CodeSymbol'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/files/{fileId}/evidence:
+    post:
+      operationId: citeSnapshot
+      summary: 核对行范围并生成最多 100 行、16 KiB 的证据
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/RepoId'
+      - name: snapshotId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '200':
+          description: 核对行范围并生成最多 100 行、16 KiB 的证据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeEvidence'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - startLine
+              - endLine
+              properties:
+                startLine:
+                  type: integer
+                  minimum: 1
+                endLine:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/models:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: listAiModels
+      summary: 列出授权端点及本空间模型
+      responses:
+        '200':
+          description: 列出授权端点及本空间模型
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - endpoints
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AiModel'
+                  endpoints:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - url
+                      - local
+                      properties:
+                        url:
+                          type: string
+                        local:
+                          type: boolean
+                  bindings:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - repoId
+                      - task
+                      - modelId
+                      - version
+                      properties:
+                        repoId:
+                          $ref: '#/components/schemas/Id'
+                        task:
+                          enum:
+                          - default
+                          - ask
+                          - analysis
+                          - extract
+                          - batch
+                          - issue
+                          - pr
+                        modelId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        version:
+                          type: integer
+                          minimum: 0
+                      additionalProperties: false
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: registerAiModel
+      summary: 添加模型与人民币计价
+      responses:
+        '201':
+          description: 添加模型与人民币计价
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModel'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - endpoint
+              - model
+              - input
+              - output
+              - budget
+              properties:
+                endpoint:
+                  type: string
+                  format: uri
+                  maxLength: 512
+                model:
+                  type: string
+                  maxLength: 128
+                input:
+                  type: number
+                  minimum: 0
+                  maximum: 100000
+                  multipleOf: 0.0001
+                output:
+                  type: number
+                  minimum: 0
+                  maximum: 100000
+                  multipleOf: 0.0001
+                budget:
+                  type: number
+                  minimum: 0
+                  maximum: 100000
+                  multipleOf: 0.0001
+                key:
+                  type: string
+                  writeOnly: true
+                  maxLength: 4096
+                credentialId:
+                  $ref: '#/components/schemas/Id'
+              additionalProperties: false
+              not:
+                required:
+                - credentialId
+                - key
+  /api/v1/workspaces/{workspaceId}/models/discover:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: discoverModels
+      summary: 查询指定端点的模型列表
+      responses:
+        '200':
+          description: 查询指定端点的模型列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - endpoint
+              properties:
+                endpoint:
+                  type: string
+                  format: uri
+                  maxLength: 512
+                key:
+                  type: string
+                  writeOnly: true
+                  maxLength: 4096
+                credentialId:
+                  $ref: '#/components/schemas/Id'
+              additionalProperties: false
+              not:
+                required:
+                - credentialId
+                - key
+  /api/v1/workspaces/{workspaceId}/ai/policy:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: modelPolicy
+      summary: 当前空间的凭证、绑定、预算与调用统计
+      responses:
+        '200':
+          description: 当前空间的凭证、绑定、预算与调用统计
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - credentials
+                - limits
+                - bindings
+                - calls
+                - usage
+                properties:
+                  credentials:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - name
+                      - endpoint
+                      - enabled
+                      - version
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        name:
+                          type: string
+                        endpoint:
+                          type: string
+                        enabled:
+                          type: boolean
+                        version:
+                          type: integer
+                          minimum: 1
+                  limits:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - scope
+                      - target
+                      - amount
+                      - version
+                      - used
+                      - held
+                      properties:
+                        scope:
+                          enum:
+                          - workspace
+                          - project
+                          - repo
+                          - task
+                          - credential
+                        target:
+                          type: string
+                        amount:
+                          oneOf:
+                          - type: string
+                          - type: 'null'
+                        version:
+                          type: integer
+                          minimum: 1
+                        used:
+                          type: string
+                        held:
+                          type: string
+                  bindings:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - repoId
+                      - task
+                      - modelId
+                      - version
+                      properties:
+                        repoId:
+                          $ref: '#/components/schemas/Id'
+                        task:
+                          enum:
+                          - default
+                          - ask
+                          - analysis
+                          - extract
+                          - batch
+                          - issue
+                          - pr
+                        modelId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        version:
+                          type: integer
+                          minimum: 0
+                      additionalProperties: false
+                  calls:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - repoId
+                      - model
+                      - credentialId
+                      - credentialVersion
+                      - endpoint
+                      - task
+                      - createdAt
+                      - status
+                      - failure
+                      - cost
+                      - held
+                      - reconciled
+                      - input
+                      - output
+                      - duration
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        repoId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        model:
+                          type: string
+                        credentialId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        botId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        botVersion:
+                          oneOf:
+                          - type: integer
+                            minimum: 1
+                          - type: 'null'
+                        credentialVersion:
+                          oneOf:
+                          - type: integer
+                            minimum: 1
+                          - type: 'null'
+                        endpoint:
+                          type: string
+                        task:
+                          type: string
+                        createdAt:
+                          type: string
+                        status:
+                          type: string
+                        failure:
+                          oneOf:
+                          - type: string
+                          - type: 'null'
+                        cost:
+                          oneOf:
+                          - type: string
+                          - type: 'null'
+                        held:
+                          type: string
+                        reconciled:
+                          type: boolean
+                        input:
+                          oneOf:
+                          - type: integer
+                            minimum: 0
+                          - type: 'null'
+                        output:
+                          oneOf:
+                          - type: integer
+                            minimum: 0
+                          - type: 'null'
+                        duration:
+                          oneOf:
+                          - type: number
+                          - type: 'null'
+                  usage:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - day
+                      - provider
+                      - model
+                      - repoId
+                      - task
+                      - calls
+                      - tokens
+                      - cost
+                      - pending
+                      properties:
+                        day:
+                          type: string
+                        provider:
+                          type: string
+                        model:
+                          type: string
+                        repoId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        task:
+                          type: string
+                        calls:
+                          type: integer
+                          minimum: 0
+                        tokens:
+                          type: string
+                        cost:
+                          type: string
+                        pending:
+                          type: integer
+                          minimum: 0
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/ai/credentials:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: addCredential
+      summary: 加密保存供应商凭证
+      responses:
+        '201':
+          description: 加密保存供应商凭证
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - endpoint
+              - key
+              - name
+              properties:
+                endpoint:
+                  type: string
+                key:
+                  type: string
+                  writeOnly: true
+                  minLength: 1
+                  maxLength: 4096
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/ai/credentials/{id}:
+    patch:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: changeCredential
+      summary: 按版本启停或轮换凭证
+      responses:
+        '204':
+          description: 按版本启停或轮换凭证
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+                required:
+                - version
+                - enabled
+                properties:
+                  version:
+                    type: integer
+                    minimum: 1
+                  enabled:
+                    type: boolean
+                additionalProperties: false
+              - type: object
+                required:
+                - version
+                - key
+                properties:
+                  version:
+                    type: integer
+                    minimum: 1
+                  key:
+                    type: string
+                    writeOnly: true
+                    minLength: 1
+                    maxLength: 4096
+                additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/ai/routes:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: bindModel
+      summary: 绑定或清除仓库任务模型
+      responses:
+        '204':
+          description: 绑定或清除仓库任务模型
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - repoId
+              - task
+              - modelId
+              - version
+              properties:
+                repoId:
+                  $ref: '#/components/schemas/Id'
+                task:
+                  enum:
+                  - default
+                  - ask
+                  - analysis
+                  - extract
+                  - batch
+                  - issue
+                  - pr
+                modelId:
+                  oneOf:
+                  - $ref: '#/components/schemas/Id'
+                  - type: 'null'
+                version:
+                  type: integer
+                  minimum: 0
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/ai/limits:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: setLimit
+      summary: 设置累计限额或解除限制
+      responses:
+        '204':
+          description: 设置累计限额或解除限制
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - scope
+              - target
+              - amount
+              - version
+              properties:
+                scope:
+                  enum:
+                  - workspace
+                  - project
+                  - repo
+                  - task
+                  - credential
+                target:
+                  type: string
+                amount:
+                  oneOf:
+                  - type: number
+                    minimum: 0
+                    maximum: 100000000
+                    multipleOf: 0.0001
+                  - type: 'null'
+                version:
+                  type: integer
+                  minimum: 0
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/ai/attempts/{id}/reconcile:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: settleAttempt
+      summary: 核对未知调用并登记实际金额
+      responses:
+        '204':
+          description: 核对未知调用并登记实际金额
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - cost
+              - confirmed
+              properties:
+                cost:
+                  type: string
+                  pattern: ^\d{1,10}(\.\d{1,8})?$
+                confirmed:
+                  const: true
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/models/{modelId}:
+    patch:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: modelId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: toggleAiModel
+      summary: 切换模型或核对原预算后调整总额
+      responses:
+        '204':
+          description: 启用或停用模型
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+                required:
+                - enabled
+                properties:
+                  enabled:
+                    type: boolean
+                additionalProperties: false
+              - type: object
+                required:
+                - budget
+                - previousBudget
+                properties:
+                  budget:
+                    type: number
+                    minimum: 0
+                    maximum: 100000
+                    multipleOf: 0.0001
+                  previousBudget:
+                    type: number
+                    minimum: 0
+                    maximum: 100000
+                    multipleOf: 0.0001
+                additionalProperties: false
+    delete:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: modelId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: deleteAiModel
+      summary: 移除模型并清除凭证
+      responses:
+        '204':
+          description: 移除模型并清除凭证
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/graph:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: getModuleGraph
+      summary: 按版本获取模块和依赖关系，旧快照为 null
+      responses:
+        '200':
+          description: 按版本获取模块和依赖关系，旧快照为 null
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - graph
+                properties:
+                  graph:
+                    oneOf:
+                    - $ref: '#/components/schemas/ModuleGraph'
+                    - type: 'null'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/questions/estimate:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: previewQuestion
+      summary: 检索证据并估算费用，不触发模型
+      responses:
+        '200':
+          description: 检索证据并估算费用，不触发模型
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeAnswer'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - question
+              - modelId
+              properties:
+                bot:
+                  $ref: '#/components/schemas/BotRef'
+                mode:
+                  enum:
+                  - knowledge
+                  - extract
+                question:
+                  type: string
+                  minLength: 2
+                  maxLength: 800
+                modelId:
+                  $ref: '#/components/schemas/Id'
+                fileId:
+                  $ref: '#/components/schemas/Id'
+                line:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000000
+              if:
+                required:
+                - mode
+                properties:
+                  mode:
+                    const: extract
+              then:
+                required:
+                - fileId
+              dependentRequired:
+                line:
+                - fileId
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/questions/{id}/confirm:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      - name: Idempotency-Key
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: header
+      operationId: confirmQuestion
+      summary: 批准指定快照和材料的推理请求
+      responses:
+        '202':
+          description: 批准指定快照和材料的推理请求
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+          headers:
+            Location:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - confirmed
+              properties:
+                confirmed:
+                  const: true
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/questions:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: recentQuestions
+      summary: 本人在此快照已提交的最近十次提问
+      responses:
+        '200':
+          description: 本人在此快照已提交的最近十次提问
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - question
+                      - status
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        question:
+                          type: string
+                        status:
+                          enum:
+                          - preview
+                          - queued
+                          - sending
+                          - done
+                          - failed
+                          - unknown
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/questions/{id}:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: getQuestion
+      summary: 查看问答状态、参考片段、引用和用量
+      responses:
+        '200':
+          description: 查看问答状态、参考片段、引用和用量
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodeAnswer'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/analyses/estimate:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: estimateInvestigation
+      summary: 固定问题与第一轮材料，返回报价
+      responses:
+        '200':
+          description: 固定问题与第一轮材料，返回报价
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalysisRound'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - modelId
+              - question
+              properties:
+                bot:
+                  $ref: '#/components/schemas/BotRef'
+                modelId:
+                  $ref: '#/components/schemas/Id'
+                question:
+                  type: string
+                  minLength: 4
+                  maxLength: 800
+                useKnowledge:
+                  type: boolean
+                  default: false
+                automatic:
+                  type: boolean
+                  default: false
+                fileId:
+                  $ref: '#/components/schemas/Id'
+                line:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000000
+              dependentRequired:
+                line:
+                - fileId
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/analyses:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: listInvestigations
+      summary: 当前用户在本快照的最近三十次问题分析
+      responses:
+        '200':
+          description: 当前用户在本快照的最近三十次问题分析
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - question
+                      - createdAt
+                      - status
+                      - phase
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        question:
+                          type: string
+                        createdAt:
+                          type: string
+                          format: date-time
+                        status:
+                          type: string
+                        phase:
+                          type: string
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/analyses/{id}:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: getInvestigation
+      summary: 获取两轮进展、报告及维护者反馈
+      responses:
+        '200':
+          description: 获取两轮进展、报告及维护者反馈
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Investigation'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/analyses/{id}/confirm:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      - name: Idempotency-Key
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: header
+      operationId: approveInvestigationRound
+      summary: 确认指定轮次的材料与预算
+      responses:
+        '202':
+          description: 确认指定轮次的材料与预算
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+          headers:
+            Location:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - roundId
+              - confirmed
+              properties:
+                roundId:
+                  $ref: '#/components/schemas/Id'
+                confirmed:
+                  const: true
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/analyses/{id}/feedback:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: reviewInvestigation
+      summary: 按报告版本追加反馈
+      responses:
+        '201':
+          description: 按报告版本追加反馈
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - version
+                properties:
+                  version:
+                    type: integer
+                    minimum: 1
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - version
+              - rating
+              - note
+              properties:
+                version:
+                  type: integer
+                  minimum: 1
+                rating:
+                  enum:
+                  - correct
+                  - partial
+                  - incorrect
+                  - confirmed
+                note:
+                  type: string
+                  maxLength: 1600
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/analyses/{id}/export:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: exportInvestigation
+      summary: 复核当前版本并下载六文件任务包
+      responses:
+        '200':
+          description: 复核当前版本并下载六文件任务包
+          content:
+            application/zip: {}
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - version
+              properties:
+                version:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/knowledge:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: changeKnowledge
+      summary: 人工确认、修订、停用知识或忽略提问
+      responses:
+        '200':
+          description: 人工确认、修订、停用知识或忽略提问
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+                required:
+                - action
+                - kind
+                - body
+                properties:
+                  action:
+                    const: confirm
+                  kind:
+                    enum:
+                    - module
+                    - business
+                    - architecture
+                    - style
+                  body:
+                    type: string
+                    minLength: 4
+                    maxLength: 300
+                  questionId:
+                    $ref: '#/components/schemas/Id'
+                  source:
+                    type: object
+                    required:
+                    - fileId
+                    - line
+                    properties:
+                      fileId:
+                        $ref: '#/components/schemas/Id'
+                      line:
+                        type: integer
+                        minimum: 1
+                        maximum: 1000000
+                    additionalProperties: false
+                  material:
+                    type: object
+                    required:
+                    - id
+                    - line
+                    properties:
+                      id:
+                        $ref: '#/components/schemas/Id'
+                      line:
+                        type: integer
+                        minimum: 1
+                        maximum: 40000
+                additionalProperties: false
+              - type: object
+                required:
+                - action
+                - id
+                - version
+                - body
+                properties:
+                  action:
+                    const: edit
+                  id:
+                    $ref: '#/components/schemas/Id'
+                  version:
+                    type: integer
+                    minimum: 1
+                  body:
+                    type: string
+                    minLength: 4
+                    maxLength: 300
+                additionalProperties: false
+              - type: object
+                required:
+                - action
+                - id
+                - version
+                properties:
+                  action:
+                    const: retire
+                  id:
+                    $ref: '#/components/schemas/Id'
+                  version:
+                    type: integer
+                    minimum: 1
+                additionalProperties: false
+              - type: object
+                required:
+                - action
+                - id
+                properties:
+                  action:
+                    const: dismiss
+                  id:
+                    $ref: '#/components/schemas/Id'
+                additionalProperties: false
+              - type: object
+                required:
+                - action
+                - id
+                - version
+                - body
+                properties:
+                  action:
+                    const: review
+                  id:
+                    $ref: '#/components/schemas/Id'
+                  version:
+                    type: integer
+                    minimum: 1
+                  body:
+                    type: string
+                    minLength: 4
+                    maxLength: 300
+                  source:
+                    type: object
+                    required:
+                    - fileId
+                    - line
+                    properties:
+                      fileId:
+                        $ref: '#/components/schemas/Id'
+                      line:
+                        type: integer
+                        minimum: 1
+                        maximum: 1000000
+                    additionalProperties: false
+                additionalProperties: false
+              - type: object
+                required:
+                - action
+                - first
+                - second
+                - firstVersion
+                - secondVersion
+                - outcome
+                - note
+                properties:
+                  action:
+                    const: resolve
+                  first:
+                    $ref: '#/components/schemas/Id'
+                  second:
+                    $ref: '#/components/schemas/Id'
+                  firstVersion:
+                    type: integer
+                    minimum: 1
+                  secondVersion:
+                    type: integer
+                    minimum: 1
+                  outcome:
+                    enum:
+                    - first
+                    - second
+                    - both
+                    - neither
+                  note:
+                    type: string
+                    minLength: 4
+                    maxLength: 500
+                additionalProperties: false
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: getKnowledge
+      summary: 查询快照知识和本人待确认问题
+      responses:
+        '200':
+          description: 查询快照知识和本人待确认问题
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - entries
+                - questions
+                - conflicts
+                - decisions
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - version
+                      - kind
+                      - body
+                      - fileId
+                      - path
+                      - line
+                      - active
+                      - editor
+                      - updatedAt
+                      - history
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        version:
+                          type: integer
+                          minimum: 1
+                        kind:
+                          enum:
+                          - module
+                          - business
+                          - architecture
+                          - style
+                        body:
+                          type: string
+                        fileId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        path:
+                          oneOf:
+                          - type: string
+                          - type: 'null'
+                        line:
+                          oneOf:
+                          - type: integer
+                            minimum: 1
+                          - type: 'null'
+                        active:
+                          type: boolean
+                        editor:
+                          $ref: '#/components/schemas/Id'
+                        updatedAt:
+                          type: string
+                        history:
+                          type: array
+                          items:
+                            type: object
+                            required:
+                            - version
+                            - body
+                            - updatedAt
+                            - editor
+                            properties:
+                              version:
+                                type: integer
+                                minimum: 1
+                              body:
+                                type: string
+                              updatedAt:
+                                type: string
+                              editor:
+                                $ref: '#/components/schemas/Id'
+                        reason:
+                          enum:
+                          - changed
+                          - missing
+                          - unbound
+                          - lineage
+                          - null
+                        origin:
+                          oneOf:
+                          - type: object
+                            required:
+                            - id
+                            - snapshot
+                            - commit
+                            - version
+                            - path
+                            - line
+                            properties:
+                              id:
+                                $ref: '#/components/schemas/Id'
+                              snapshot:
+                                $ref: '#/components/schemas/Id'
+                              commit:
+                                type: string
+                              version:
+                                type: integer
+                                minimum: 1
+                              path:
+                                type:
+                                - string
+                                - 'null'
+                              line:
+                                type:
+                                - integer
+                                - 'null'
+                          - type: 'null'
+                        materialId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                  questions:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - analysisId
+                      - question
+                      - status
+                      - entryId
+                      - fileId
+                      - path
+                      - line
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        analysisId:
+                          $ref: '#/components/schemas/Id'
+                        question:
+                          type: string
+                        status:
+                          enum:
+                          - pending
+                          - answered
+                          - dismissed
+                        entryId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        fileId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+                        path:
+                          oneOf:
+                          - type: string
+                          - type: 'null'
+                        line:
+                          oneOf:
+                          - type: integer
+                            minimum: 1
+                          - type: 'null'
+                  conflicts:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - first
+                      - second
+                      - firstVersion
+                      - secondVersion
+                      - reason
+                      properties:
+                        first:
+                          $ref: '#/components/schemas/Id'
+                        second:
+                          $ref: '#/components/schemas/Id'
+                        firstVersion:
+                          type: integer
+                          minimum: 1
+                        secondVersion:
+                          type: integer
+                          minimum: 1
+                        reason:
+                          type: string
+                  decisions:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - first
+                      - second
+                      - firstVersion
+                      - secondVersion
+                      - outcome
+                      - note
+                      - id
+                      - actorId
+                      - createdAt
+                      - pair
+                      properties:
+                        first:
+                          $ref: '#/components/schemas/Id'
+                        second:
+                          $ref: '#/components/schemas/Id'
+                        firstVersion:
+                          type: integer
+                          minimum: 1
+                        secondVersion:
+                          type: integer
+                          minimum: 1
+                        outcome:
+                          enum:
+                          - first
+                          - second
+                          - both
+                          - neither
+                        note:
+                          type: string
+                          minLength: 4
+                          maxLength: 500
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        actorId:
+                          $ref: '#/components/schemas/Id'
+                        createdAt:
+                          type: string
+                        pair:
+                          type: array
+                          items:
+                            $ref: '#/components/schemas/KnowledgeRef'
+                          minItems: 2
+                          maxItems: 2
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/knowledge/search:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: searchKnowledge
+      summary: 已确认知识混合检索，排除待复核和冲突规则
+      responses:
+        '200':
+          description: 已确认知识混合检索，排除待复核和冲突规则
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - total
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/KnowledgeRef'
+                  total:
+                    type: integer
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - query
+              properties:
+                query:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/materials:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: saveMaterial
+      summary: 保存人工核对后的外部纯文本
+      responses:
+        '200':
+          description: 保存人工核对后的外部纯文本
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - content
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 180
+                content:
+                  type: string
+                  minLength: 4
+                  maxLength: 40000
+              additionalProperties: false
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: listMaterials
+      summary: 列出当前快照的外部资料
+      responses:
+        '200':
+          description: 列出当前快照的外部资料
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Material'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/materials/{id}:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: readMaterial
+      summary: 读取资料正文及摘要
+      responses:
+        '200':
+          description: 读取资料正文及摘要
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                - name
+                - content
+                - digest
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+                  name:
+                    type: string
+                  content:
+                    type: string
+                  digest:
+                    type: string
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/batches:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: listBatches
+      summary: 本人最近 40 个批次
+      responses:
+        '200':
+          description: 本人最近 40 个批次
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/BatchHeader'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/batches/{id}:
+    get:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      operationId: readBatch
+      summary: 读取本人的批次、定位片段与审核状态
+      responses:
+        '200':
+          description: 读取本人的批次、定位片段与审核状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBatch'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/batches/estimate:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: planBatch
+      summary: 生成批次材料和预留估算
+      responses:
+        '200':
+          description: 生成批次材料和预留估算
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBatch'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - modelId
+              - items
+              properties:
+                modelId:
+                  $ref: '#/components/schemas/Id'
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 32
+                  items:
+                    type: object
+                    required:
+                    - id
+                    - line
+                    - material
+                    properties:
+                      id:
+                        $ref: '#/components/schemas/Id'
+                      line:
+                        type: integer
+                        minimum: 1
+                        maximum: 1000000
+                      material:
+                        type: boolean
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/batches/{id}/control:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: controlBatch
+      summary: 按版本启动、暂停、继续或取消
+      responses:
+        '200':
+          description: 按版本启动、暂停、继续或取消
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBatch'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - action
+              - version
+              - confirmed
+              properties:
+                action:
+                  enum:
+                  - start
+                  - pause
+                  - resume
+                  - cancel
+                version:
+                  type: integer
+                  minimum: 1
+                confirmed:
+                  const: true
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/snapshots/{snapshotId}/batches/{id}/review:
+    post:
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: snapshotId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      operationId: reviewBatch
+      summary: 确认或忽略选中的知识候选
+      responses:
+        '200':
+          description: 确认或忽略选中的知识候选
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBatch'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - accept
+              - items
+              properties:
+                accept:
+                  type: boolean
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 128
+                  items:
+                    type: object
+                    required:
+                    - id
+                    - index
+                    - kind
+                    - body
+                    properties:
+                      id:
+                        $ref: '#/components/schemas/Id'
+                      index:
+                        type: integer
+                        minimum: 0
+                        maximum: 3
+                      kind:
+                        enum:
+                        - module
+                        - business
+                        - architecture
+                        - style
+                      body:
+                        type: string
+                        minLength: 4
+                        maxLength: 300
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/bots:
+    get:
+      operationId: listBots
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      summary: 查询空间机器人及累计用量
+      responses:
+        '200':
+          description: 查询空间机器人及累计用量
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - platformWrites
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Bot'
+                  platformWrites:
+                    const: false
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createBot
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      summary: 创建观察模式机器人
+      responses:
+        '201':
+          description: 创建观察模式机器人
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotRef'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - avatar
+              - role
+              - duties
+              - prompt
+              - tone
+              - enabled
+              - modelId
+              - budget
+              - repoIds
+              - permissions
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 48
+                avatar:
+                  enum:
+                  - owl
+                  - code
+                  - shield
+                  - book
+                  - zap
+                role:
+                  enum:
+                  - maintainer
+                  - issue
+                  - review
+                  - knowledge
+                  - custom
+                duties:
+                  type: string
+                  minLength: 1
+                  maxLength: 240
+                prompt:
+                  type: string
+                  maxLength: 600
+                tone:
+                  enum:
+                  - 专业
+                  - 简洁
+                  - 友好
+                  - 教学
+                mode:
+                  const: observe
+                  default: observe
+                enabled:
+                  type: boolean
+                modelId:
+                  $ref: '#/components/schemas/Id'
+                budget:
+                  type: number
+                  minimum: 0
+                  maximum: 1000000
+                  multipleOf: 0.0001
+                repoIds:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Id'
+                  maxItems: 100
+                  uniqueItems: true
+                permissions:
+                  type: object
+                  required:
+                  - ask
+                  - analysis
+                  - knowledge
+                  - remote
+                  - comment
+                  - label
+                  properties:
+                    ask:
+                      type: boolean
+                    analysis:
+                      type: boolean
+                    knowledge:
+                      type: boolean
+                    remote:
+                      type: boolean
+                    comment:
+                      type: boolean
+                    label:
+                      type: boolean
+                  additionalProperties: false
+                rules:
+                  $ref: '#/components/schemas/EventRules'
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/bots/{id}:
+    patch:
+      operationId: updateBot
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      summary: 按版本更新机器人与主仓库绑定
+      responses:
+        '200':
+          description: 按版本更新机器人与主仓库绑定
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotRef'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - avatar
+              - role
+              - duties
+              - prompt
+              - tone
+              - mode
+              - enabled
+              - modelId
+              - budget
+              - repoIds
+              - permissions
+              - version
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 48
+                avatar:
+                  enum:
+                  - owl
+                  - code
+                  - shield
+                  - book
+                  - zap
+                role:
+                  enum:
+                  - maintainer
+                  - issue
+                  - review
+                  - knowledge
+                  - custom
+                duties:
+                  type: string
+                  minLength: 1
+                  maxLength: 240
+                prompt:
+                  type: string
+                  maxLength: 600
+                tone:
+                  enum:
+                  - 专业
+                  - 简洁
+                  - 友好
+                  - 教学
+                mode:
+                  enum:
+                  - observe
+                  - assist
+                  - auto
+                  default: observe
+                enabled:
+                  type: boolean
+                modelId:
+                  $ref: '#/components/schemas/Id'
+                budget:
+                  type: number
+                  minimum: 0
+                  maximum: 1000000
+                  multipleOf: 0.0001
+                repoIds:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/Id'
+                  maxItems: 100
+                  uniqueItems: true
+                permissions:
+                  type: object
+                  required:
+                  - ask
+                  - analysis
+                  - knowledge
+                  - remote
+                  - comment
+                  - label
+                  properties:
+                    ask:
+                      type: boolean
+                    analysis:
+                      type: boolean
+                    knowledge:
+                      type: boolean
+                    remote:
+                      type: boolean
+                    comment:
+                      type: boolean
+                    label:
+                      type: boolean
+                  additionalProperties: false
+                version:
+                  type: integer
+                  minimum: 1
+                rules:
+                  $ref: '#/components/schemas/EventRules'
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/bots/{id}/history:
+    get:
+      operationId: botHistory
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      summary: 最近三十版提示词和职责
+      responses:
+        '200':
+          description: 最近三十版提示词和职责
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - version
+                      - updatedAt
+                      - role
+                      - duties
+                      - prompt
+                      - tone
+                      properties:
+                        version:
+                          type: integer
+                          minimum: 1
+                        updatedAt:
+                          type: string
+                        role:
+                          enum:
+                          - maintainer
+                          - issue
+                          - review
+                          - knowledge
+                          - custom
+                        duties:
+                          type: string
+                          minLength: 1
+                          maxLength: 240
+                        prompt:
+                          type: string
+                          maxLength: 600
+                        tone:
+                          enum:
+                          - 专业
+                          - 简洁
+                          - 友好
+                          - 教学
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/bot-templates:
+    get:
+      operationId: listBotTemplates
+      summary: 空间模板库
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      responses:
+        '200':
+          description: 空间模板库
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - name
+                      - body
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        name:
+                          type: string
+                        body:
+                          $ref: '#/components/schemas/PortableBot'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: addBotTemplate
+      summary: 保存行为模板
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '200':
+          description: 保存行为模板
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - body
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 48
+                body:
+                  $ref: '#/components/schemas/PortableBot'
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/bot-templates/validate:
+    post:
+      operationId: validateBotTemplate
+      summary: 校验导入的行为配置
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '200':
+          description: 校验导入的行为配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortableBot'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PortableBot'
+  /api/v1/workspaces/{workspaceId}/bot-templates/{id}:
+    delete:
+      operationId: deleteBotTemplate
+      summary: 移除模板
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '204':
+          description: 移除模板
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/bots/{id}/simulate:
+    post:
+      operationId: simulateBotEvent
+      summary: 模拟单个事件并记录判断，不写入平台
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '200':
+          description: 模拟单个事件并记录判断，不写入平台
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotPlan'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - repoId
+              - version
+              - delivery
+              - event
+              - title
+              - labels
+              - branch
+              - draft
+              - fromBot
+              properties:
+                repoId:
+                  $ref: '#/components/schemas/Id'
+                version:
+                  type: integer
+                  minimum: 1
+                delivery:
+                  $ref: '#/components/schemas/Id'
+                event:
+                  enum:
+                  - issues.opened
+                  - issues.reopened
+                  - issues.labeled
+                  - issue_comment.created
+                  - pull_request.opened
+                  - pull_request.synchronize
+                  - pull_request.ready_for_review
+                title:
+                  type: string
+                  maxLength: 256
+                labels:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 80
+                branch:
+                  type: string
+                  maxLength: 160
+                draft:
+                  type: boolean
+                fromBot:
+                  type: boolean
+                revision:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/bots/{id}/activity:
+    get:
+      operationId: botActivity
+      summary: 最近事件与模型任务
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      responses:
+        '200':
+          description: 最近事件与模型任务
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - events
+                - calls
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - kind
+                      - repoId
+                      - version
+                      - event
+                      - plan
+                      - createdAt
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        kind:
+                          enum:
+                          - github
+                          - simulation
+                        repoId:
+                          $ref: '#/components/schemas/Id'
+                        version:
+                          type: integer
+                          minimum: 1
+                        event:
+                          enum:
+                          - issues.opened
+                          - issues.reopened
+                          - issues.labeled
+                          - issue_comment.created
+                          - pull_request.opened
+                          - pull_request.synchronize
+                          - pull_request.ready_for_review
+                        plan:
+                          $ref: '#/components/schemas/BotPlan'
+                        createdAt:
+                          type: string
+                  calls:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - repoId
+                      - version
+                      - phase
+                      - model
+                      - status
+                      - createdAt
+                      - cost
+                      - failure
+                      - duration
+                      - tokens
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        repoId:
+                          $ref: '#/components/schemas/Id'
+                        version:
+                          type: integer
+                          minimum: 1
+                        phase:
+                          type:
+                          - string
+                          - 'null'
+                        model:
+                          type: string
+                        status:
+                          type: string
+                        createdAt:
+                          type: string
+                        cost:
+                          type:
+                          - string
+                          - 'null'
+                        failure:
+                          type:
+                          - string
+                          - 'null'
+                        duration:
+                          type: [number, 'null']
+                        tokens:
+                          type:
+                          - integer
+                          - 'null'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/bots/{id}/github:
+    get:
+      operationId: githubGrantInfo
+      summary: GitHub App 配置及已核验仓库
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      responses:
+        '200':
+          description: GitHub App 配置及已核验仓库
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - configured
+                - webhook
+                - callback
+                - installUrl
+                - grants
+                properties:
+                  configured:
+                    type: boolean
+                  webhook:
+                    type: boolean
+                  callback:
+                    type: string
+                  installUrl:
+                    type:
+                    - string
+                    - 'null'
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - repoId
+                      - fullName
+                      - installation
+                      - permissions
+                      - checkedAt
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        repoId:
+                          $ref: '#/components/schemas/Id'
+                        fullName:
+                          type: string
+                        installation:
+                          type: string
+                        permissions:
+                          type: object
+                        checkedAt:
+                          type: string
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/bots/{id}/github/start:
+    post:
+      operationId: startGithubGrant
+      summary: 生成一次性 GitHub 授权地址
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '200':
+          description: 生成一次性 GitHub 授权地址
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - url
+                properties:
+                  url:
+                    type: string
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - repoId
+              - version
+              - fullName
+              - installation
+              properties:
+                repoId:
+                  $ref: '#/components/schemas/Id'
+                version:
+                  type: integer
+                  minimum: 1
+                fullName:
+                  type: string
+                installation:
+                  type: string
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/bots/{id}/github/{grantId}:
+    delete:
+      operationId: removeGithubGrant
+      summary: 解除本地关联
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: grantId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      responses:
+        '204':
+          description: 解除本地关联
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/github/callback:
+    get:
+      operationId: githubAuthCallback
+      summary: 处理 GitHub 回调并返回机器人管理
+      parameters:
+      - name: code
+        required: false
+        schema:
+          type: string
+        in: query
+      - name: state
+        required: true
+        schema:
+          type: string
+        in: query
+      responses:
+        '303':
+          description: 处理 GitHub 回调并返回机器人管理
+          headers:
+            Location:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/github/webhook:
+    post:
+      operationId: githubWebhook
+      summary: 验签去重并登记 GitHub 异步任务，撤权即时处理
+      parameters:
+      - name: X-GitHub-Event
+        required: true
+        schema:
+          type: string
+        in: header
+      - name: X-GitHub-Delivery
+        required: true
+        schema:
+          type: string
+        in: header
+      responses:
+        '204':
+          description: 验签去重并登记 GitHub 异步任务，撤权即时处理
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+      - GitHubSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+  /api/v1/workspaces/{workspaceId}/github:
+    get:
+      operationId: githubDashboard
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      summary: 查询允许的来源、授权与同步任务
+      responses:
+        '200':
+          description: 查询允许的来源、授权与同步任务
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - targets
+                - jobs
+                - app
+                - webhook
+                - callback
+                - installUrl
+                - grants
+                properties:
+                  targets:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GithubRemote'
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - repoId
+                      - kind
+                      - event
+                      - status
+                      - attempts
+                      - createdAt
+                      - finishedAt
+                      - count
+                      - remaining
+                      - expires
+                      - installation
+                      - failure
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        repoId:
+                          $ref: '#/components/schemas/Id'
+                        kind:
+                          enum:
+                          - issues
+                          - event
+                        event:
+                          type:
+                          - string
+                          - 'null'
+                        status:
+                          enum:
+                          - queued
+                          - running
+                          - done
+                          - failed
+                          - cancelled
+                        attempts:
+                          type: integer
+                        createdAt:
+                          type: string
+                        finishedAt:
+                          type:
+                          - string
+                          - 'null'
+                        count:
+                          type:
+                          - integer
+                          - 'null'
+                        remaining:
+                          type:
+                          - integer
+                          - 'null'
+                        expires:
+                          type:
+                          - string
+                          - 'null'
+                        installation:
+                          type: boolean
+                        failure:
+                          type:
+                          - string
+                          - 'null'
+                  app:
+                    type: boolean
+                  webhook:
+                    type: boolean
+                  callback:
+                    type: string
+                  installUrl:
+                    type:
+                    - string
+                    - 'null'
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - repoId
+                      - remoteId
+                      - installation
+                      - checkedAt
+                      properties:
+                        repoId:
+                          $ref: '#/components/schemas/Id'
+                        remoteId:
+                          type: string
+                        installation:
+                          type: string
+                        checkedAt:
+                          type: string
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/github/connect:
+    post:
+      operationId: connectGithub
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      - name: Idempotency-Key
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: header
+      summary: 接入允许的公开仓库并登记文件清单任务
+      responses:
+        '202':
+          description: 接入允许的公开仓库并登记文件清单任务
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - repoId
+                - taskId
+                properties:
+                  repoId:
+                    $ref: '#/components/schemas/Id'
+                  taskId:
+                    $ref: '#/components/schemas/Id'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - projectId
+              - remoteId
+              - ref
+              properties:
+                projectId:
+                  $ref: '#/components/schemas/Id'
+                remoteId:
+                  type: string
+                ref:
+                  type: string
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/github/issues/sync:
+    post:
+      operationId: syncGithubIssues
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      - name: Idempotency-Key
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: header
+      summary: 登记 Issue 同步任务
+      responses:
+        '202':
+          description: 登记 Issue 同步任务
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - access
+              properties:
+                access:
+                  enum:
+                  - public
+                  - installation
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/github/issues:
+    get:
+      operationId: listGithubIssues
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      summary: 查询已同步的 Issue，列表正文留空
+      responses:
+        '200':
+          description: 查询已同步的 Issue，列表正文留空
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GithubIssue'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/github/issues/{number}:
+    get:
+      operationId: getGithubIssue
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: number
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        in: path
+      summary: 读取单条 Issue 及正文
+      responses:
+        '200':
+          description: 读取单条 Issue 及正文
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GithubIssue'
+        default:
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    GitHubSignature:
+      type: apiKey
+      name: X-Hub-Signature-256
+      in: header
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-merowl_session
+      description: 仅 HTTPS 生产契约，开发环回例外见身份设计。
+    setupCredential:
+      type: apiKey
+      in: header
+      name: X-Merowl-Setup
+  headers:
+    SessionCookie:
+      description: 同源 HTTPS。仅浏览器管理，清除时使用 Max-Age=0。
+      schema: { type: string }
+  parameters:
+    WorkspaceId:
+      name: workspaceId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    RepoId:
+      name: repoId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Id' }
+    WebRequest:
+      name: X-Merowl-Request
+      in: header
+      required: true
+      description: 浏览器同时携带与部署地址完全一致的 Origin。
+      schema: { type: string, const: web }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, minLength: 1, maxLength: 2048 }
+  responses:
+    SignedOut:
+      description: 无响应体，清除当前 Cookie
+      headers:
+        Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+    Problem:
+      description: 错误码与恢复行为见接口规范
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Limited:
+      description: 达到频率限制，等待指定秒数
+      headers:
+        Retry-After:
+          required: true
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    GithubRemote:
+      type: object
+      required:
+      - remoteId
+      - fullName
+      - mountKey
+      properties:
+        remoteId:
+          type: string
+        fullName:
+          type: string
+        mountKey:
+          type: string
+    GithubIssue:
+      type: object
+      required:
+      - number
+      - title
+      - state
+      - labels
+      - author
+      - body
+      - updatedAt
+      properties:
+        number:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+        state:
+          enum:
+          - open
+          - closed
+        labels:
+          type: array
+          items:
+            type: string
+        author:
+          type:
+          - string
+          - 'null'
+        body:
+          type: string
+        updatedAt:
+          type: string
+    EventRules:
+      type: object
+      required:
+      - events
+      - includeLabels
+      - excludeLabels
+      - keywords
+      - branches
+      - ignoreDrafts
+      properties:
+        events:
+          type: array
+          items:
+            enum:
+            - issues.opened
+            - issues.reopened
+            - issues.labeled
+            - issue_comment.created
+            - pull_request.opened
+            - pull_request.synchronize
+            - pull_request.ready_for_review
+          maxItems: 7
+          uniqueItems: true
+        includeLabels:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+        excludeLabels:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+        keywords:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+        branches:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            minLength: 1
+            maxLength: 80
+        ignoreDrafts:
+          type: boolean
+      additionalProperties: false
+    PortableBot:
+      type: object
+      required:
+      - format
+      - config
+      properties:
+        format:
+          const: merowl.bot/1
+        config:
+          type: object
+          required:
+          - avatar
+          - role
+          - duties
+          - tone
+          - prompt
+          - rules
+          - analysis
+          - ask
+          - knowledge
+          properties:
+            avatar:
+              enum:
+              - owl
+              - code
+              - shield
+              - book
+              - zap
+            role:
+              enum:
+              - maintainer
+              - issue
+              - review
+              - knowledge
+              - custom
+            duties:
+              type: string
+              minLength: 1
+              maxLength: 240
+            tone:
+              enum:
+              - 专业
+              - 简洁
+              - 友好
+              - 教学
+            prompt:
+              type: string
+              maxLength: 600
+            rules:
+              $ref: '#/components/schemas/EventRules'
+            analysis:
+              type: boolean
+            ask:
+              type: boolean
+            knowledge:
+              type: boolean
+          additionalProperties: false
+      additionalProperties: false
+    BotPlan:
+      type: object
+      required:
+      - matched
+      - reasons
+      - task
+      - comment
+      - label
+      - reply
+      - suggestedLabel
+      - platformWrites
+      properties:
+        matched:
+          type: boolean
+        reasons:
+          type: array
+          items:
+            type: string
+        task:
+          type: string
+        comment:
+          type: string
+        label:
+          type: string
+        reply:
+          type:
+          - string
+          - 'null'
+        suggestedLabel:
+          type:
+          - string
+          - 'null'
+        platformWrites:
+          const: false
+    Bot:
+      type: object
+      required:
+      - id
+      - version
+      - name
+      - avatar
+      - role
+      - duties
+      - prompt
+      - tone
+      - mode
+      - enabled
+      - modelId
+      - budget
+      - repoIds
+      - permissions
+      - used
+      - held
+      - calls
+      - updatedAt
+      properties:
+        rules:
+          $ref: '#/components/schemas/EventRules'
+        id:
+          $ref: '#/components/schemas/Id'
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 48
+        avatar:
+          enum:
+          - owl
+          - code
+          - shield
+          - book
+          - zap
+        role:
+          enum:
+          - maintainer
+          - issue
+          - review
+          - knowledge
+          - custom
+        duties:
+          type: string
+          minLength: 1
+          maxLength: 240
+        prompt:
+          type: string
+          maxLength: 600
+        tone:
+          enum:
+          - 专业
+          - 简洁
+          - 友好
+          - 教学
+        mode:
+          enum:
+          - observe
+          - assist
+          - auto
+          default: observe
+        enabled:
+          type: boolean
+        modelId:
+          $ref: '#/components/schemas/Id'
+        budget:
+          type: number
+          minimum: 0
+          maximum: 1000000
+          multipleOf: 0.0001
+        repoIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          maxItems: 100
+          uniqueItems: true
+        permissions:
+          type: object
+          required:
+          - ask
+          - analysis
+          - knowledge
+          - remote
+          - comment
+          - label
+          properties:
+            ask:
+              type: boolean
+            analysis:
+              type: boolean
+            knowledge:
+              type: boolean
+            remote:
+              type: boolean
+            comment:
+              type: boolean
+            label:
+              type: boolean
+          additionalProperties: false
+        used:
+          type: string
+        held:
+          type: string
+        calls:
+          type: integer
+        updatedAt:
+          type: string
+    BotRef:
+      type: object
+      required:
+      - id
+      - version
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        version:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    BotStamp:
+      type: object
+      required:
+      - id
+      - version
+      - name
+      - role
+      - duties
+      - prompt
+      - tone
+      - mode
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        version:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 48
+        role:
+          enum:
+          - maintainer
+          - issue
+          - review
+          - knowledge
+          - custom
+        duties:
+          type: string
+          minLength: 1
+          maxLength: 240
+        prompt:
+          type: string
+          maxLength: 600
+        tone:
+          enum:
+          - 专业
+          - 简洁
+          - 友好
+          - 教学
+        mode:
+          enum:
+          - observe
+          - assist
+          - auto
+          default: observe
+    Material:
+      type: object
+      required:
+      - id
+      - name
+      - digest
+      - createdAt
+      - size
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        digest:
+          type: string
+        createdAt:
+          type: string
+        size:
+          type: integer
+          minimum: 1
+    BatchHeader:
+      type: object
+      required:
+      - id
+      - model
+      - version
+      - endpoint
+      - status
+      - createdAt
+      - expires
+      - total
+      - count
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        model:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        endpoint:
+          type: string
+        status:
+          enum:
+          - preview
+          - running
+          - paused
+          - cancelled
+        createdAt:
+          type: string
+        expires:
+          type: string
+        total:
+          type: string
+        count:
+          type: integer
+          minimum: 1
+    KnowledgeBatch:
+      allOf:
+      - $ref: '#/components/schemas/BatchHeader'
+      - type: object
+        required:
+        - rows
+        properties:
+          rows:
+            type: array
+            items:
+              allOf:
+              - $ref: '#/components/schemas/CodeAnswer'
+              - type: object
+                required:
+                - materialId
+                - reviews
+                properties:
+                  materialId:
+                    oneOf:
+                    - $ref: '#/components/schemas/Id'
+                    - type: 'null'
+                  reviews:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      required:
+                      - accepted
+                      - entryId
+                      properties:
+                        accepted:
+                          type: boolean
+                        entryId:
+                          oneOf:
+                          - $ref: '#/components/schemas/Id'
+                          - type: 'null'
+    KnowledgeRef:
+      type: object
+      required:
+      - id
+      - version
+      - kind
+      - body
+      - fileId
+      - path
+      - line
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        version:
+          type: integer
+          minimum: 1
+        kind:
+          enum:
+          - module
+          - business
+          - architecture
+          - style
+        body:
+          type: string
+        materialId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+        fileId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+        path:
+          oneOf:
+          - type: string
+          - type: 'null'
+        line:
+          oneOf:
+          - type: integer
+            minimum: 1
+          - type: 'null'
+        channels:
+          type: array
+          items:
+            type: string
+        score:
+          type: number
+    AnalysisPlan:
+      type: object
+      required:
+      - hypothesis
+      - tool
+      - query
+      - check
+      properties:
+        hypothesis:
+          type: string
+        tool:
+          enum:
+          - text
+          - symbol
+          - call
+          - related
+        query:
+          type: string
+        check:
+          type: string
+    AnalysisResult:
+      type: object
+      required:
+      - summary
+      - hypothesis
+      - support
+      - counter
+      - missing
+      - impact
+      - steps
+      - tests
+      - acceptance
+      - level
+      - warnings
+      properties:
+        summary:
+          type: string
+        hypothesis:
+          type: string
+        support:
+          type: array
+          items:
+            type: string
+        counter:
+          type: string
+        missing:
+          type: array
+          items:
+            type: string
+        impact:
+          type: string
+        steps:
+          type: array
+          items:
+            type: string
+        tests:
+          type: array
+          items:
+            type: string
+        acceptance:
+          type: array
+          items:
+            type: string
+        level:
+          enum:
+          - 0
+          - 2
+          - 3
+        warnings:
+          type: array
+          items:
+            type: string
+    AnalysisReview:
+      type: object
+      required:
+      - version
+      - rating
+      - note
+      - actorId
+      - createdAt
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        rating:
+          enum:
+          - correct
+          - partial
+          - incorrect
+          - confirmed
+        note:
+          type: string
+        actorId:
+          $ref: '#/components/schemas/Id'
+        createdAt:
+          type: string
+          format: date-time
+    AnalysisRound:
+      allOf:
+      - $ref: '#/components/schemas/CodeAnswer'
+      - type: object
+        required:
+        - phase
+        - analysisId
+        - context
+        - result
+        properties:
+          phase:
+            enum:
+            - plan
+            - report
+          analysisId:
+            $ref: '#/components/schemas/Id'
+          context:
+            type: object
+            required:
+            - automatic
+            - model
+            - endpoint
+            - limit
+            properties:
+              automatic:
+                type: boolean
+              model:
+                type: string
+              endpoint:
+                type: string
+              limit:
+                type: string
+              knowledge:
+                type: array
+                items:
+                  $ref: '#/components/schemas/KnowledgeRef'
+              plan:
+                $ref: '#/components/schemas/AnalysisPlan'
+              trace:
+                type: array
+                items:
+                  type: string
+          result:
+            oneOf:
+            - $ref: '#/components/schemas/AnalysisResult'
+            - type: 'null'
+    Investigation:
+      type: object
+      required:
+      - rounds
+      - reviews
+      - commit
+      properties:
+        rounds:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalysisRound'
+        reviews:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalysisReview'
+        commit:
+          type: string
+    AiModel:
+      type: object
+      required:
+      - id
+      - model
+      - endpoint
+      - input
+      - output
+      - budget
+      - held
+      - spent
+      - enabled
+      - hasKey
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        model:
+          type: string
+        endpoint:
+          type: string
+        input:
+          type: string
+          description: 人民币十进制金额
+        output:
+          type: string
+          description: 人民币十进制金额
+        budget:
+          type: string
+          description: 人民币十进制金额
+        held:
+          type: string
+          description: 人民币十进制金额
+        spent:
+          type: string
+          description: 人民币十进制金额
+        enabled:
+          type: boolean
+        credentialId:
+          oneOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+        credentialEnabled:
+          type: boolean
+        credentialName:
+          oneOf:
+          - type: string
+          - type: 'null'
+        hasKey:
+          type: boolean
+        calls:
+          type: integer
+          minimum: 0
+        tokens:
+          type: string
+        unresolved:
+          type: integer
+          minimum: 0
+    ModuleGraph:
+      type: object
+      required:
+      - modules
+      - edges
+      - truncated
+      properties:
+        catalog:
+          type: array
+          items:
+            type: object
+            required:
+            - path
+            - document
+            - line
+            - names
+            properties:
+              path:
+                type: string
+              document:
+                type: boolean
+              line:
+                type: integer
+                minimum: 1
+              names:
+                type: array
+                items:
+                  type: string
+        modules:
+          type: array
+          items:
+            type: object
+            required:
+            - path
+            - files
+            - definitions
+            properties:
+              path:
+                type: string
+              files:
+                type: integer
+                minimum: 0
+              definitions:
+                type: integer
+                minimum: 0
+        edges:
+          type: array
+          items:
+            type: object
+            required:
+            - kind
+            - source
+            - target
+            - label
+            - reason
+            properties:
+              kind:
+                enum:
+                - dependency
+                - call
+              source:
+                type: object
+                required:
+                - name
+                - path
+                - line
+                properties:
+                  name:
+                    type: string
+                  path:
+                    type: string
+                  line:
+                    type: integer
+                    minimum: 0
+              target:
+                oneOf:
+                - type: object
+                  required:
+                  - name
+                  - path
+                  - line
+                  properties:
+                    name:
+                      type: string
+                    path:
+                      type: string
+                    line:
+                      type: integer
+                      minimum: 0
+                - type: 'null'
+              label:
+                type: string
+              reason:
+                enum:
+                - path
+                - local
+                - import
+                - name
+                - unknown
+                - ambiguous
+        truncated:
+          type: boolean
+    CodeAnswer:
+      type: object
+      required:
+      - id
+      - modelId
+      - question
+      - status
+      - evidence
+      - estimate
+      - ceiling
+      - reserved
+      - expires
+      - answer
+      - citations
+      - inputTokens
+      - outputTokens
+      - cost
+      - failure
+      properties:
+        bot:
+          oneOf:
+          - $ref: '#/components/schemas/BotStamp'
+          - type: 'null'
+        context:
+          type:
+          - object
+          - 'null'
+          properties:
+            mode:
+              enum:
+              - knowledge
+              - extract
+            knowledge:
+              type: array
+              items:
+                $ref: '#/components/schemas/KnowledgeRef'
+        result:
+          type:
+          - object
+          - 'null'
+          properties:
+            drafts:
+              type: array
+              items:
+                type: object
+                required:
+                - kind
+                - body
+                - source
+                properties:
+                  kind:
+                    enum:
+                    - module
+                    - business
+                    - architecture
+                    - style
+                  body:
+                    type: string
+                  source:
+                    type: string
+        id:
+          $ref: '#/components/schemas/Id'
+        modelId:
+          $ref: '#/components/schemas/Id'
+        question:
+          type: string
+        status:
+          enum:
+          - preview
+          - queued
+          - sending
+          - done
+          - failed
+          - unknown
+        evidence:
+          type: array
+          items:
+            type: object
+            required:
+            - fileId
+            - id
+            - path
+            - oid
+            - line
+            - endLine
+            - excerpt
+            - digest
+            properties:
+              fileId:
+                $ref: '#/components/schemas/Id'
+              id:
+                type: string
+              path:
+                type: string
+              oid:
+                type: string
+              line:
+                type: integer
+                minimum: 0
+              endLine:
+                type: integer
+                minimum: 0
+              excerpt:
+                type: string
+              digest:
+                type: string
+        estimate:
+          type: integer
+          minimum: 0
+        ceiling:
+          type: integer
+          minimum: 0
+        reserved:
+          type: string
+          description: 人民币十进制金额
+        expires:
+          type: string
+          format: date-time
+        answer:
+          type:
+          - string
+          - 'null'
+        citations:
+          type: array
+          items:
+            type: string
+        inputTokens:
+          type:
+          - integer
+          - 'null'
+        outputTokens:
+          type:
+          - integer
+          - 'null'
+        cost:
+          type:
+          - string
+          - 'null'
+        failure:
+          type:
+          - string
+          - 'null'
+    CodeFile:
+      type: object
+      required:
+      - fileId
+      - path
+      - oid
+      - status
+      - language
+      properties:
+        fileId:
+          $ref: '#/components/schemas/Id'
+        path:
+          type: string
+        oid:
+          type: string
+        status:
+          type:
+          - string
+          - 'null'
+        language:
+          type:
+          - string
+          - 'null'
+    CodeVersion:
+      type: object
+      required:
+      - id
+      - commit
+      - ref
+      - indexedAt
+      - version
+      - stats
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        commit:
+          type: string
+        ref:
+          type: string
+        indexedAt:
+          type: string
+          format: date-time
+        version:
+          type: string
+        stats:
+          oneOf:
+          - type: 'null'
+          - type: object
+            required:
+            - added
+            - modified
+            - deleted
+            - reused
+            - computed
+            - skipped
+            properties:
+              added:
+                type: integer
+                minimum: 0
+              modified:
+                type: integer
+                minimum: 0
+              deleted:
+                type: integer
+                minimum: 0
+              reused:
+                type: integer
+                minimum: 0
+              computed:
+                type: integer
+                minimum: 0
+              skipped:
+                type: integer
+                minimum: 0
+    CodeSymbol:
+      type: object
+      required:
+      - name
+      - kind
+      - owner
+      - line
+      - endLine
+      - startByte
+      - endByte
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+        owner:
+          type: string
+        line:
+          type: integer
+          minimum: 1
+        endLine:
+          type: integer
+          minimum: 1
+        startByte:
+          type: integer
+          minimum: 0
+        endByte:
+          type: integer
+          minimum: 0
+    CodeEvidence:
+      type: object
+      required:
+      - workspaceId
+      - repoId
+      - snapshotId
+      - fileId
+      - commit
+      - path
+      - oid
+      - digest
+      - startLine
+      - endLine
+      - excerpt
+      properties:
+        workspaceId:
+          $ref: '#/components/schemas/Id'
+        repoId:
+          $ref: '#/components/schemas/Id'
+        snapshotId:
+          $ref: '#/components/schemas/Id'
+        fileId:
+          $ref: '#/components/schemas/Id'
+        commit:
+          type: string
+        path:
+          type: string
+        oid:
+          type: string
+        digest:
+          type: string
+        startLine:
+          type: integer
+          minimum: 1
+        endLine:
+          type: integer
+          minimum: 1
+        excerpt:
+          type: string
+    Project:
+      type: object
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+    IndexState: { enum: [queued, running, succeeded, failed] }
+    Repository:
+      type: object
+      required: [id, projectId, mountKey, ref, generation, status, taskId, jobStatus, commit, count, failure]
+      properties:
+        github:
+          oneOf:
+          - $ref: '#/components/schemas/GithubRemote'
+          - type: 'null'
+        id: { $ref: '#/components/schemas/Id' }
+        projectId: { $ref: '#/components/schemas/Id' }
+        mountKey: { type: string }
+        ref: { type: string }
+        generation: { type: integer, minimum: 1 }
+        status: { enum: [pending, active, failed] }
+        taskId: { $ref: '#/components/schemas/Id' }
+        jobStatus: { $ref: '#/components/schemas/IndexState' }
+        commit: { type: [string, 'null'] }
+        count: { type: integer, minimum: 0 }
+        failure: { type: [string, 'null'] }
+    Id: { type: string, format: uuid }
+    LoginName: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$' }
+    NewPassword: { type: string, minLength: 15, maxLength: 128, writeOnly: true }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [userId, login, systemAdmin, expiresAt]
+      properties:
+        userId: { $ref: '#/components/schemas/Id' }
+        login: { $ref: '#/components/schemas/LoginName' }
+        systemAdmin: { type: boolean }
+        expiresAt: { type: string, format: date-time }
+    Workspace:
+      type: object
+      required: [id, name, role]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        role: { enum: [owner, admin, maintainer, developer, viewer] }
+    Problem:
+      type: object
+      required: [type, title, status, code, requestId]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        code: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' }
+        requestId: { $ref: '#/components/schemas/Id' }
+        detail: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, reason]
+            properties:
+              field: { type: string }
+              reason: { type: string }

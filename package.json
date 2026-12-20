@@ -1,0 +1,30 @@
+{
+  "name": "merowl",
+  "private": true,
+  "version": "0.1.0-alpha.1",
+  "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "check:source": "node --test tools/check-source.test.mjs && node tools/check-source.mjs",
+    "build": "pnpm -r build",
+    "check": "pnpm build:shared && pnpm -r check && tsc -p tsconfig.tests.json && vitest run && pnpm build && node tools/check-build.mjs",
+    "test": "pnpm build:shared && vitest run",
+    "dev": "pnpm --parallel --filter @merowl/api --filter @merowl/web dev",
+    "predev:worker": "pnpm build:shared",
+    "dev:worker": "pnpm --filter @merowl/worker dev",
+    "build:shared": "pnpm --filter @merowl/ai --filter @merowl/analysis --filter @merowl/core --filter @merowl/contracts --filter @merowl/storage --fail-if-no-match build",
+    "predev": "pnpm build:shared",
+    "db:migrate": "pnpm build:shared && node packages/storage/dist/migrate.js",
+    "init:local": "node tools/init-local.mjs",
+    "test:integration": "node --test tests/integration/identity.test.cjs tests/integration/local-git.test.cjs tests/integration/analysis.test.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "~5.9.3",
+    "tsx": "^4.20.0",
+    "vitest": "^4.0.0"
+  }
+}

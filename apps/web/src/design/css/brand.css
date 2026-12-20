@@ -1,0 +1,12 @@
+:root {
+  --acid: #4927ac;
+  --on-acid: #fff;
+  --focus: #6040ce;
+  --font-sans: "Albert Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+}
+[data-theme="dark"] {
+  --acid: #baa9ff;
+  --on-acid: #21193a;
+  --focus: #baa9ff;
+}

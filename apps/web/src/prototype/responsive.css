@@ -1,0 +1,396 @@
+.cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+}
+.box {
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.box h2 {
+  font-size: 18px;
+}
+.stack button.primary,
+.stack button.secondary {
+  align-self: flex-start;
+}
+
+.flexible {
+  flex-wrap: wrap;
+}
+input.query {
+  width: 245px;
+  max-width: 100%;
+}
+.choices {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.choices button {
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.choices button[aria-pressed='true'] {
+  border-color: var(--purple-text);
+}
+.summary {
+  background: var(--page);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+}
+.summary p {
+  margin-top: 7px;
+}
+input,
+progress {
+  accent-color: var(--acid);
+}
+progress {
+  width: 100%;
+}
+label .anx-input,
+label .anx-textarea {
+  margin-top: 8px;
+}
+.anx-textarea {
+  width: 100%;
+  resize: vertical;
+}
+.anx-segmented {
+  align-self: flex-start;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.anx-modal__body form {
+  font-size: 14px;
+  gap: 13px;
+}
+.reportTitle {
+  margin: 18px 0 8px;
+  overflow-wrap: anywhere;
+}
+.reportTitle h1 {
+  max-width: 100%;
+}
+.sub {
+  font-size: 14px;
+  margin-bottom: 22px;
+  overflow-wrap: anywhere;
+}
+pre {
+  background: var(--page);
+  border-radius: 9px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  margin: 0;
+  padding: 10px 0;
+  font-size: 13px;
+  line-height: 1.9;
+}
+pre code {
+  display: block;
+  min-width: max-content;
+  padding-inline: 12px;
+}
+pre code span {
+  margin-right: 20px;
+  color: var(--muted-text);
+}
+.added {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+.removed {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.intro {
+  max-width: 510px;
+  margin: 8vh auto;
+}
+.stack .split {
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+}
+@media (min-width: 1024px) and (max-width: 1220px) {
+  :root {
+    --sidebar-w: 195px;
+  }
+  .content {
+    padding-inline: 22px;
+  }
+  .stats,
+  .split {
+    gap: 12px;
+  }
+  .stats button.tile {
+    padding: 15px;
+  }
+  .tile strong {
+    font-size: 25px;
+  }
+  .mini {
+    width: 26%;
+    bottom: 14%;
+  }
+  .compare {
+    font-size: 11px;
+  }
+}
+@media (max-width: 1023px) {
+  .studio .anx-shell__side {
+    border-radius: 0 12px 12px 0;
+  }
+  .content {
+    padding: 22px;
+  }
+  .studio .anx-topbar {
+    padding: 0 22px;
+  }
+}
+@media (max-width: 900px) {
+  .stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .line {
+    grid-template-columns: minmax(0, 1fr) 105px 95px 85px 12px;
+  }
+}
+@media (max-width: 680px) {
+  :root {
+    --nav-h: 54px;
+  }
+  .content {
+    padding: 20px 14px;
+  }
+  .studio .anx-topbar {
+    padding: 0 9px;
+    gap: 4px;
+  }
+  .crumb {
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .crumb svg,
+  .searchkey kbd,
+  .searchkey span,
+  .date svg,
+  .record .repo,
+  .record .time,
+  .record .faint,
+  .labels,
+  .compare:not(b) {
+    display: none;
+  }
+  .tile span.compare {
+    display: inline;
+    font-size: 11px;
+  }
+  .tools {
+    gap: 0;
+  }
+  .tools button.searchkey {
+    width: 30px;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+    height: 32px;
+    background: none;
+    border: 0;
+  }
+  .icon {
+    width: 30px;
+  }
+  .simulation {
+    font-size: 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .pageHeading {
+    gap: 7px;
+    margin-bottom: 16px;
+  }
+  h1 {
+    font-size: 21px;
+  }
+  h2 {
+    font-size: 15px;
+  }
+  .pageHeading button.secondary,
+  .pageHeading button.primary {
+    padding: 0 9px;
+    min-height: 34px;
+    height: 34px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .stats button.tile {
+    padding: 12px 13px;
+  }
+  .tile strong {
+    font-size: 22px;
+    letter-spacing: -0.6px;
+    margin: 8px 0 2px;
+  }
+  .tile .row {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .tile .ico {
+    width: 23px;
+    height: 23px;
+  }
+  .mini {
+    width: 25%;
+    bottom: 16%;
+  }
+  .stats,
+  .split {
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .panelHead {
+    padding: 12px 14px;
+    min-height: 50px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .filters {
+    margin-left: 4px;
+  }
+  .filters button {
+    padding: 4px 6px;
+  }
+  .link {
+    font-size: 12px;
+  }
+  .plot {
+    height: 136px;
+    margin: 8px 27px 39px 37px;
+    font-size: 10px;
+  }
+  .plot .hint {
+    font-size: 10px;
+    padding: 5px;
+  }
+  .todo button.item {
+    padding: 12px 14px;
+    min-height: 64px;
+  }
+  .item strong,
+  .subject span {
+    font-size: 13px;
+  }
+  .records button.record {
+    padding: 14px 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .subject {
+    gap: 5px;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 3px 6px;
+  }
+  .stack .split {
+    grid-template-columns: 1fr;
+  }
+  .box {
+    padding: 17px;
+  }
+  .anx-modal .anx-modal__body {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 395px) {
+  .mini {
+    width: 22%;
+    bottom: 42%;
+  }
+  .orange .mini {
+    display: none;
+  }
+  .filters button {
+    font-size: 11px;
+    padding: 3px 4px;
+  }
+  .compare b {
+    margin-right: 1px;
+  }
+  .crumb {
+    max-width: 90px;
+  }
+  .simulation {
+    padding-inline: 4px;
+  }
+}
+
+.studio .anx-shell__side {
+  transition: transform 0.18s ease;
+}
+.studio .anx-topbar {
+  margin: 0;
+}
+@media (min-width: 1024px) {
+  .studio .anx-shell__side {
+    width: 220px;
+  }
+  .studio .anx-shell__main {
+    padding-left: 220px;
+  }
+}
+@media (max-width: 680px) {
+  .studio .anx-shell__main {
+    padding: 0;
+  }
+}
+
+.spaceName {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace b {
+  flex-shrink: 0;
+}
+main.content:focus {
+  outline: none;
+}
+body:has(.anx-modal),
+body:has(.anx-shell__side.is-open) {
+  overflow: hidden;
+}
+.choices button {
+  max-width: 100%;
+}
+.anx-modal .stack input,
+.anx-modal .stack textarea {
+  font-size: 14px;
+}
+@media (max-width: 900px) {
+  .details .stack {
+    width: 100%;
+  }
+  .box pre {
+    max-width: 100%;
+  }
+}
+@media (max-width: 680px) {
+  .stats .tile strong {
+    font-size: 20px;
+  }
+  .orange .mini {
+    display: none;
+  }
+  .line .subject small {
+    flex-shrink: 0;
+  }
+}

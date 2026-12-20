@@ -1,0 +1,98 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: merowl
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: merowl
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/001-probe.sql:/docker-entrypoint-initdb.d/001-probe.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "merowl", "-d", "merowl"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  migrate:
+    build: { context: ., target: service }
+    environment: &database
+      PGHOST: db
+      PGUSER: merowl
+      PGDATABASE: merowl
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    command: ["node", "packages/storage/dist/migrate.js"]
+    depends_on:
+      db: { condition: service_healthy }
+  api:
+    build: { context: ., target: service }
+    environment:
+      <<: *database
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      MEROWL_ORIGIN: "${MEROWL_ORIGIN:-http://127.0.0.1:8080}"
+      MEROWL_LOCAL_HTTP: "1"
+      MEROWL_MOUNTS: ${MEROWL_MOUNTS:-}
+      MEROWL_AI_ENDPOINTS: ${MEROWL_AI_ENDPOINTS:-}
+      MEROWL_AI_ALLOW_REMOTE: ${MEROWL_AI_ALLOW_REMOTE:-0}
+      MEROWL_AI_KEY_FILE: /run/secrets/ai-key
+      MEROWL_SETUP_FILE: /run/secrets/setup-token
+      REDIS_HOST: redis
+    secrets: [setup-token, ai-key]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/v1/setup/status').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    command: ["node", "apps/api/dist/main.js"]
+  worker:
+    build: { context: ., target: service }
+    environment:
+      MEROWL_MOUNTS: ${MEROWL_MOUNTS:-}
+      MEROWL_AI_ENDPOINTS: ${MEROWL_AI_ENDPOINTS:-}
+      MEROWL_AI_ALLOW_REMOTE: ${MEROWL_AI_ALLOW_REMOTE:-0}
+      MEROWL_AI_KEY_FILE: /run/secrets/ai-key
+      MEROWL_MOUNT_ROOT: /mnt/merowl
+      REDIS_HOST: redis
+      PGHOST: db
+      PGUSER: merowl
+      PGDATABASE: merowl
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - type: bind
+        source: ${MEROWL_MOUNT_ROOT:-./.local/mounts}
+        target: /mnt/merowl
+        read_only: true
+    secrets: [ai-key]
+    command: ["node", "apps/worker/dist/main.js"]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        VITE_MEROWL_SOURCE_URL: "${VITE_MEROWL_SOURCE_URL:-}"
+    depends_on:
+      api: { condition: service_healthy }
+    ports: ["127.0.0.1:8080:80"]
+secrets:
+  ai-key:
+    file: ./.secrets/ai-key
+  setup-token:
+    file: ./.secrets/setup-token
+volumes:
+  pgdata:
+  redisdata:

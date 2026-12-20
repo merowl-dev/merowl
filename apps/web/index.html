@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="/favicon.svg">
+  <link rel="preload" href="/src/design/fonts/albert-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <title>Merowl · 管理后台</title>
+  <script>
+    let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    try {
+      const saved = localStorage.getItem('authnexus.theme')
+      if (saved === 'dark' || saved === 'light') theme = saved
+    } catch {}
+    document.documentElement.dataset.theme = theme
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="overlay-layer" class="anx-overlay-layer"></div>
+  <div id="toast-layer" class="anx-toast-layer" role="region" aria-live="polite" aria-label="操作通知"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

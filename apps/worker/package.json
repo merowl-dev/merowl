@@ -1,0 +1,25 @@
+{
+  "name": "@merowl/worker",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "bullmq": "^5.0.0",
+    "drizzle-orm": "^0.45.0",
+    "pg": "^8.16.0",
+    "zod": "^4.0.0",
+    "@merowl/core": "workspace:*",
+    "@merowl/storage": "workspace:*",
+    "@merowl/contracts": "workspace:*",
+    "@merowl/analysis": "workspace:*",
+    "@merowl/ai": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.0.0"
+  }
+}

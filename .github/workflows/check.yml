@@ -1,0 +1,46 @@
+name: 工程检查
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm check:source
+      - run: pnpm check
+      - name: 验证容器探针及重启持久性
+        run: |
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          node tools/init-local.mjs
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 150
+          curl -fsS --retry 5 --retry-connrefused http://127.0.0.1:8080/api/health/live | grep merowl-api
+          verify() {
+            for i in {1..20}; do
+              if docker compose exec -T db psql -U merowl -d merowl -Atc 'SELECT id FROM probe_receipts' | grep -Fxq "$1"; then
+                return 0
+              fi
+              sleep 1
+            done
+            return 1
+          }
+          id=$(docker compose exec -T worker node apps/worker/dist/main.js --enqueue)
+          verify "$id"
+          docker compose exec -T db psql -U merowl -d merowl -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM initialization"
+          curl -fsS http://127.0.0.1:8080/api/v1/setup/status | grep '"initialized":false'
+          docker compose stop worker
+          queued=$(docker compose run --rm --no-deps -T worker node apps/worker/dist/main.js --enqueue)
+          docker compose restart redis db
+          docker compose up -d --wait
+          verify "$id"
+          verify "$queued"
+          docker compose exec -T db createdb -U merowl merowl_ci_test
+          docker compose run --rm --no-deps -T -e PGDATABASE=merowl_ci_test -v "$PWD/tests:/opt/merowl/tests:ro" api node --test tests/integration/identity.test.cjs tests/integration/local-git.test.cjs tests/integration/analysis.test.cjs
+          docker compose down

@@ -1,0 +1,26 @@
+{
+  "name": "@merowl/api",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@merowl/ai": "workspace:*",
+    "@merowl/contracts": "workspace:*",
+    "@merowl/core": "workspace:*",
+    "@merowl/storage": "workspace:*",
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-fastify": "^11.0.0",
+    "bullmq": "^5.0.0",
+    "fastify": "5.12.8",
+    "fflate": "0.8.2",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^4.0.0"
+  }
+}
