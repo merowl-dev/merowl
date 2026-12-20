@@ -86,12 +86,17 @@ module.exports = async function investigations({ call, get, path, session, db, m
     source: { fileId, line: 1 },
   }
   assert.equal((await send(kb, { ...save, source: { fileId: randomUUID(), line: 1 } })).statusCode, 422)
-  const responses = await Promise.all([send(kb, save), send(kb, { ...save, body: '其他库存规则内容' })])
+  // 两个写入顺序都合法。两个版本都必须与后面的禁止规则构成冲突。
+  const proposals = [save, { ...save, body: '超时后务必释放库存' }]
+  const responses = await Promise.all(proposals.map((proposal) => send(kb, proposal)))
   assert.deepEqual(responses.map((r) => r.statusCode).sort(), [200, 409])
   const after = await library()
   assert.equal(after.entries.length, 1)
   assert.equal(after.questions[0].status, 'answered')
   const entry = after.entries[0]
+  const winner = responses.findIndex((response) => response.statusCode === 200)
+  assert.equal(entry.id, responses[winner].json().id)
+  assert.equal(entry.body, proposals[winner].body)
   const stale = await preview()
   assert.equal(stale.context.knowledge[0].id, entry.id)
   assert.deepEqual((await preview(false)).context.knowledge, [])
