@@ -6,7 +6,7 @@
 
 Merowl is an open-source AI assistant for repository maintainers. It searches a specific commit, compares the implementation with confirmed project rules, and proposes fixes and tests with references you can inspect.
 
-**Self-hosted development preview.** The proposed first prerelease is `0.1.0-alpha.1`. Local Git and read-only synchronization of public GitHub repositories have been tested. The pilot verified GitHub App installation, a single live ping and public source indexing. The [Issue center](docs/issue-center.md) supports investigation, drafts and manual review. A live Issue triggered synchronization, two-pass analysis and local review in the pilot. GitHub writes are disabled by default.
+**Self-hosted development preview.** The current prerelease candidate is `0.1.0-alpha.2`. Local Git and read-only synchronization of public GitHub repositories have been tested. The pilot verified GitHub App installation, a single live ping and public source indexing. The [Issue center](docs/issue-center.md) supports investigation, drafts and manual review. A live Issue triggered synchronization, two-pass analysis and local review in the pilot. GitHub writes are disabled by default.
 
 ## Follow an investigation
 

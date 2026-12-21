@@ -176,3 +176,7 @@ psql -v ON_ERROR_STOP=1 -d merowl_design_test -f docs/database/runtime-checks.sq
 ## M3-02 Issue 与审批
 
 0013 增加 repository_jobs.grant_id、issue_cases 和 issue_decisions。0014 增加 issue_auto 和同一来源版本的发布唯一索引。升级前暂停 API 与 Worker，确认任务空闲，备份数据库，核对没有同一来源的多份在途或已发布记录。按顺序迁移后重启。回退时停止服务，保留审批与未知发布清单，恢复迁移前备份和配套代码。回退无法撤销 GitHub 写入，先人工对账，保持写入关闭。
+
+## M3-02 第五批
+
+0015_refine 扩展 code_questions_phase_check，允许 plan、refine 和 report，保留每个分析每阶段唯一约束。升级前暂停任务并备份，先迁移再启动 API 与 Worker。旧版查询不能正确处理 refine，若已存在该阶段记录，请恢复配套旧版备份到独立库，勿删除分析与计费记录。回退前取消独立复核路由或保持分析暂停。
