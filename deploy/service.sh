@@ -8,7 +8,7 @@ export LD_LIBRARY_PATH="$root/runtime/usr/lib/x86_64-linux-gnu"
 case "${1:-}" in
   postgres) exec postgres -D "$root/data/db" -h 127.0.0.1 -p 15488 -k "$root/data" ;;
   redis) exec redis-server "$root/data/redis.conf" ;;
-  web) exec /usr/bin/nginx -p "$root/data/" -c "$root/current/deploy/loopback.conf" -e stderr -g 'daemon off;' ;;
+  web) exec "$root/runtime/usr/sbin/nginx" -p "$root/data/" -c "$root/current/deploy/loopback.conf" -e stderr -g 'daemon off;' ;;
   api|worker|migrate|probe|backup) ;;
   *) exit 2 ;;
 esac

@@ -16,6 +16,7 @@ cd "$release"
 pnpm install --frozen-lockfile --ignore-scripts --fetch-retries 2
 pnpm build
 node tools/check-build.mjs
+"$root/runtime/usr/sbin/nginx" -p "$root/data/" -t -c "$release/deploy/loopback.conf" -e stderr
 cd "$root"
 if [[ ! -e data/db/PG_VERSION ]]; then
   [[ ! -e data/app.env && ! -e current ]]
@@ -42,8 +43,8 @@ SQL
 fi
 [[ -f data/bootstrap-ok && -s data/ai-key && -s data/setup-token ]]
 if [[ -L current ]]; then
-  systemctl --user stop merowl@web merowl@worker merowl@api
   bash current/deploy/service.sh backup
+  systemctl --user stop merowl@web merowl@worker merowl@api
   readlink current >data/previous
 fi
 ln -sfn "$release" current.next
@@ -58,7 +59,9 @@ for i in {1..30};do
   sleep 1
 done
 bash current/deploy/service.sh migrate
+systemctl --user reset-failed merowl@web.service 2>/dev/null || true
 systemctl --user enable --now merowl@api merowl@worker merowl@web
-curl -fsS --retry 12 --retry-connrefused --retry-delay 2 http://127.0.0.1:18080/api/v1/setup/status
+curl --retry-all-errors -fsS --retry 12 --retry-connrefused --retry-delay 2 http://127.0.0.1:18080/api/v1/setup/status
+curl -fsS http://127.0.0.1:18080/ | grep -qi "<!doctype html>"
 bash current/deploy/service.sh probe
 systemctl --user enable --now merowl-watch.timer
