@@ -10,7 +10,7 @@
   "scripts": {
     "check:source": "node --test tools/check-source.test.mjs && node tools/check-source.mjs",
     "build": "pnpm -r build",
-    "check": "pnpm build:shared && pnpm -r check && tsc -p tsconfig.tests.json && vitest run && pnpm build && node tools/check-build.mjs",
+    "check": "pnpm build:shared && pnpm -r check && tsc -p tsconfig.tests.json && vitest run && node tools/evaluate-issues.mjs && pnpm build && node tools/check-build.mjs",
     "test": "pnpm build:shared && vitest run",
     "dev": "pnpm --parallel --filter @merowl/api --filter @merowl/web dev",
     "predev:worker": "pnpm build:shared",
@@ -19,6 +19,7 @@
     "predev": "pnpm build:shared",
     "db:migrate": "pnpm build:shared && node packages/storage/dist/migrate.js",
     "init:local": "node tools/init-local.mjs",
+    "eval:issues": "pnpm build:shared && node tools/evaluate-issues.mjs",
     "test:integration": "node --test tests/integration/identity.test.cjs tests/integration/local-git.test.cjs tests/integration/analysis.test.cjs"
   },
   "devDependencies": {

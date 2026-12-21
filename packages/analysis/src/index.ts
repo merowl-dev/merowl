@@ -1,4 +1,5 @@
 import { Parser, Language, type Node } from 'web-tree-sitter'
+import { collectionFlow } from './collection-flow'
 import { accumulation } from './flow'
 import { extname } from 'node:path'
 
@@ -186,15 +187,19 @@ export async function analyze(language: string, source: string) {
 
 export async function branchFacts(path: string, excerpt: string, line: number) {
   const language = languageFor(path)
-  if (!['javascript', 'typescript', 'tsx'].includes(language) || Buffer.byteLength(excerpt) > 2600) return
+  if (language === 'text' || Buffer.byteLength(excerpt) > 2600) return
   const lang = await grammar(language)
   const parser = new Parser()
   try {
     parser.setLanguage(lang)
-    const tree = parser.parse(excerpt)
+    const source = language === 'java' ? 'class Review {\n' + excerpt + '\n}' : excerpt
+    const tree = parser.parse(source)
     if (!tree) return
     try {
-      if (!tree.rootNode.hasError) return accumulation(tree.rootNode, line)
+      if (tree.rootNode.hasError) return
+      if (['java', 'kotlin', 'python'].includes(language))
+        return collectionFlow(tree.rootNode, line - (language === 'java' ? 1 : 0), language)
+      return accumulation(tree.rootNode, line)
     } finally {
       tree.delete()
     }

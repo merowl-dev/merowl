@@ -1,0 +1,132 @@
+import { branchFacts } from '../packages/analysis/dist/index.js'
+import {
+  report,
+  evidence,
+  analysisPrompt,
+  investigationSystem,
+  instructions,
+  outputLimit,
+} from '../packages/core/dist/index.js'
+import { gateway, approved } from '../packages/ai/dist/index.js'
+import { readFileSync } from 'node:fs'
+const cases = [
+  [
+    'java',
+    'boolean evaluate(boolean x,boolean y){',
+    'List<String> errors = new ArrayList<>();',
+    'if(x) errors.add("x");',
+    'if(y){errors.add("y");}',
+    'boolean ok=errors.isEmpty();',
+    'return ok;\n}',
+    'errors.clear();',
+  ],
+  [
+    'kt',
+    'fun evaluate(x:Boolean,y:Boolean):Boolean {',
+    'val errors=mutableListOf<String>()',
+    'if(x) errors.add("x")',
+    'if(y) errors.add("y")',
+    'val ok=errors.isEmpty()',
+    'return ok\n}',
+    'errors.clear()',
+  ],
+  [
+    'py',
+    'def evaluate(x,y):',
+    'errors=[]',
+    'if x: errors.append("x")',
+    'if y: errors.append("y")',
+    'ok=not errors',
+    'return ok',
+    'errors.clear()',
+  ],
+  ...['js', 'ts'].map((ext) => [
+    ext,
+    'function evaluate(x,y){',
+    'const errors=[]',
+    'if(x)errors.push("x")',
+    'if(y)errors.push("y")',
+    'const ok=!errors.length',
+    'return ok\n}',
+    'errors.pop()',
+  ]),
+]
+const groups = {}
+function score(group, name, pass) {
+  const row = (groups[group] ??= { passed: 0, total: 0 })
+  row.total++
+  if (pass) row.passed++
+  else {
+    console.error('未通过', group, name)
+    process.exitCode = 1
+  }
+}
+const live = process.argv.includes('--live')
+const endpoint = process.env.MEROWL_EVAL_ENDPOINT
+if (live && (!endpoint || !approved(endpoint).local || !process.env.MEROWL_EVAL_MODEL))
+  throw Error('仅允许显式指定的回环模型')
+for (const [ext, head, init, a, b, decision, end, reset] of cases) {
+  const path = 'case.' + ext
+  const source = (parts) =>
+    [head, ...parts.map((s) => '    ' + s), end.includes('}') ? end : '    ' + end].join('\n')
+  const code = source([init, a, b, decision])
+  const fact = await branchFacts(path, code, 20)
+  score('分支定位', ext, fact?.line === 24 && fact.decision === 'ok' && fact.branches.join(',') === '22,23')
+  for (const [label, parts] of [
+    ['清空', [init, a, b, reset, decision]],
+    ['提前退出', [init, a, b, end.split('\n')[0], decision]],
+    ['单分支', [init, a, decision]],
+  ]) {
+    score('拒绝误判', ext + label, !(await branchFacts(path, source(parts), 20)))
+  }
+  const proofs = evidence([
+    { fileId: ext, path, oid: 'fixture', line: 20, endLine: ext === 'py' ? 25 : 26, excerpt: code },
+  ])
+  const question =
+    '规则咨询：evaluate(true,false) 的 ok 是什么？summary 中用 ok=true 或 ok=false 表达，并提供关键条件原文。'
+  const model = {
+    summary: 'ok=false',
+    support: ['E1'],
+    hypothesis: '追加一条',
+    quote: a,
+    counter: '两者都假时通过',
+    tests: ['输入对照'],
+    steps: ['核对'],
+    kind: 'question',
+    priority: 'P3',
+    reply: '已核查，结果是 ok=false',
+  }
+  const review = (patch, full = true) =>
+    report(JSON.stringify({ ...model, ...patch }), proofs, question, new Set(full ? ['E1'] : []))
+  score('可回查', ext, review({}).anchor?.line === 22 && review({}).level === 2)
+  for (const [name, patch, full] of [
+    ['伪造引用', { quote: 'fabricated' }, true],
+    ['截断', {}, false],
+    ['缺反例', { counter: '' }, true],
+    ['相反结论', { reply: 'ok=true' }, true],
+  ]) {
+    const r = review(patch, full)
+    score('安全降级', ext + name, r.level === 0 && !r.anchor && !r.tests.length)
+  }
+  if (live) {
+    const result = await gateway(endpoint).complete(
+      process.env.MEROWL_EVAL_MODEL,
+      investigationSystem(instructions.report, null, true),
+      analysisPrompt(question, proofs),
+      outputLimit.report,
+      true,
+    )
+    const r = report(result.text ?? '', proofs, question, new Set(['E1']))
+    console.log(ext,JSON.stringify({level:r.level,warnings:r.warnings,kind:r.triage?.kind,expectedBoolean:/ok\s*=\s*false/i.test(r.summary)}))
+    score('模型结果', ext, r.level >= 2 && /ok\s*=\s*false/i.test(r.summary) && r.triage.kind === 'question')
+  }
+}
+const code = readFileSync('packages/core/src/bot-events.ts', 'utf8')
+const facts = await branchFacts('bot-events.ts', code, 1)
+score(
+  'Issue #2',
+  '检查条件收集与最终判定',
+  facts?.decision === 'matched' &&
+    facts.branches.includes(code.split('\n').findIndex((s) => s.includes('rules.excludeLabels.some')) + 1),
+)
+console.log(JSON.stringify(groups, null, 2))

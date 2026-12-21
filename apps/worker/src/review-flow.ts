@@ -5,7 +5,7 @@ export async function flowFor(seed: ContextItem) {
   if (!f) return
   return {
     ...f,
-    fact: `第 ${f.branches.join('、')} 行的条件分别向 ${f.name} 追加原因，第 ${f.line} 行 ${f.decision} = !${f.name}.length。固定各条件真假时，交换追加顺序不影响是否为空。`,
+    fact: `第 ${f.branches.join('、')} 行的条件分别向 ${f.name} 追加原因，第 ${f.line} 行 ${f.decision} 取决于 ${f.name} 是否为空。固定各条件真假时，交换追加顺序不影响是否为空。`,
   }
 }
 export function windows(lines: string[], start: number, end: number, query: string) {
