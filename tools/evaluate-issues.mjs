@@ -6,9 +6,13 @@ import {
   investigationSystem,
   instructions,
   outputLimit,
+  triage,
 } from '../packages/core/dist/index.js'
 import { gateway, approved } from '../packages/ai/dist/index.js'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
+import { delimiter, dirname, isAbsolute, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const cases = [
   [
     'java',
@@ -61,7 +65,23 @@ function score(group, name, pass) {
     process.exitCode = 1
   }
 }
-const live = process.argv.includes('--live')
+const argv = process.argv.slice(2)
+const live = argv.includes('--live')
+const caseArgs = []
+for (let i = 0; i < argv.length; i++) {
+  const arg = argv[i]
+  if (arg === '--cases') {
+    const value = argv[++i]
+    if (!value) throw Error('--cases 需要数据集路径')
+    caseArgs.push(value)
+  } else if (arg.startsWith('--cases=')) caseArgs.push(arg.slice('--cases='.length))
+}
+if (process.env.MEROWL_EVAL_CASES)
+  caseArgs.push(
+    ...process.env.MEROWL_EVAL_CASES.split(delimiter)
+      .map((value) => value.trim())
+      .filter(Boolean),
+  )
 const endpoint = process.env.MEROWL_EVAL_ENDPOINT
 if (live && (!endpoint || !approved(endpoint).local || !process.env.MEROWL_EVAL_MODEL))
   throw Error('仅允许显式指定的回环模型')
@@ -176,12 +196,127 @@ for (const [ext, head, init, a, b, decision, end, reset] of cases) {
     score('模型结果', ext, r.level >= 2 && /ok\s*=\s*false/i.test(r.summary) && r.triage.kind === 'question')
   }
 }
-const code = readFileSync('packages/core/src/bot-events.ts', 'utf8')
-const facts = await branchFacts('bot-events.ts', code, 1)
-score(
-  'Issue #2',
-  '检查条件收集与最终判定',
-  facts?.decision === 'matched' &&
-    facts.branches.includes(code.split('\n').findIndex((s) => s.includes('rules.excludeLabels.some')) + 1),
-)
+function datasetFiles() {
+  const defaults = [resolve(root, 'tools/fixtures/issue-eval/pilot.json')]
+  return [...new Set([...defaults, ...caseArgs.map((value) => resolve(process.cwd(), value))])]
+}
+const kinds = ['bug', 'feature', 'question', 'docs', 'security', 'other']
+const priorities = ['P0', 'P1', 'P2', 'P3']
+const lineBreak = (value) => value.replaceAll('\r\n', '\n').split('\n')
+function requireText(value, label, max = 8000) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max)
+    throw Error('真实 Issue 样例字段无效: ' + label)
+  return value
+}
+const seenIds = new Set()
+function validateDataset(file) {
+  if (!existsSync(file)) throw Error('找不到评估数据集: ' + file)
+  let data
+  try {
+    data = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw Error('评估数据集不是有效 JSON: ' + file)
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.schema !== 1)
+    throw Error('不支持的评估数据集版本: ' + file)
+  if (!Array.isArray(data.cases) || !data.cases.length) throw Error('评估数据集缺少样例: ' + file)
+  return data.cases.map((raw, index) => {
+    const at = file + '#' + (index + 1)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error(at + ' 格式无效')
+    const id = requireText(raw.id, at + ' id', 64)
+    if (!/^[a-z0-9][a-z0-9-]{1,63}$/.test(id)) throw Error(at + ' id 只能使用小写字母、数字和连字符')
+    if (seenIds.has(id)) throw Error(at + ' 重复 id: ' + id)
+    seenIds.add(id)
+    const title = requireText(raw.title, at + ' title', 400)
+    const body = requireText(raw.body, at + ' body', 6000)
+    if (raw.issueUrl !== undefined && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+$/.test(raw.issueUrl))
+      throw Error(at + ' issueUrl 无效')
+    if (!raw.expected || typeof raw.expected !== 'object' || Array.isArray(raw.expected))
+      throw Error(at + ' 缺少 expected')
+    const { triage: expectedTriage, branch: expectedBranch } = raw.expected
+    if (!expectedTriage && !expectedBranch) throw Error(at + ' 至少需要 triage 或 branch 预期')
+    if (expectedTriage) {
+      if (
+        !expectedTriage ||
+        typeof expectedTriage !== 'object' ||
+        !kinds.includes(expectedTriage.kind) ||
+        !priorities.includes(expectedTriage.priority) ||
+        !Array.isArray(expectedTriage.labels) ||
+        !expectedTriage.labels.every((label) => typeof label === 'string' && label)
+      )
+        throw Error(at + ' triage 预期无效')
+    }
+    let filePath
+    let content
+    let startLine = 1
+    if (raw.excerpt !== undefined) {
+      content = requireText(raw.excerpt, at + ' excerpt', 4000)
+      if (raw.startLine !== undefined && (!Number.isInteger(raw.startLine) || raw.startLine < 1))
+        throw Error(at + ' startLine 无效')
+      startLine = raw.startLine ?? 1
+      filePath = requireText(raw.file, at + ' file', 200)
+    } else if (raw.file !== undefined) {
+      filePath = requireText(raw.file, at + ' file', 200)
+      if (isAbsolute(filePath) || relative(root, resolve(root, filePath)).startsWith('..'))
+        throw Error(at + ' file 必须是仓库内相对路径')
+      const full = resolve(root, filePath)
+      if (!existsSync(full)) throw Error(at + ' 找不到文件: ' + filePath)
+      content = readFileSync(full, 'utf8')
+    } else if (expectedBranch) {
+      throw Error(at + ' branch 预期需要 file 或 excerpt')
+    }
+    if (expectedBranch) {
+      if (
+        !expectedBranch ||
+        typeof expectedBranch !== 'object' ||
+        typeof expectedBranch.decision !== 'string' ||
+        typeof expectedBranch.line !== 'string' ||
+        !Array.isArray(expectedBranch.branches) ||
+        !expectedBranch.branches.every((marker) => typeof marker === 'string' && marker)
+      )
+        throw Error(at + ' branch 预期无效')
+    }
+    return { id, title, body, expected: raw.expected, file: filePath, content, startLine }
+  })
+}
+function markerLine(lines, marker, startLine) {
+  const hits = []
+  lines.forEach((line, index) => {
+    if (line.includes(marker)) hits.push(startLine + index)
+  })
+  return hits.length === 1 ? hits[0] : undefined
+}
+for (const file of datasetFiles()) {
+  for (const item of validateDataset(file)) {
+    if (item.expected.triage) {
+      const result = triage(item.title + '\n' + item.body, {}, 0)
+      const expected = item.expected.triage
+      score(
+        '真实 Issue',
+        item.id + ' 分类',
+        result.kind === expected.kind &&
+          result.priority === expected.priority &&
+          JSON.stringify(result.labels) === JSON.stringify(expected.labels) &&
+          result.source === 'rules' &&
+          result.reply.length > 0,
+      )
+    }
+    if (item.expected.branch) {
+      const lines = lineBreak(item.content)
+      const fact = await branchFacts(item.file, item.content, item.startLine)
+      const expected = item.expected.branch
+      const decisionLine = markerLine(lines, expected.line, item.startLine)
+      const branchLines = expected.branches.map((marker) => markerLine(lines, marker, item.startLine))
+      score(
+        '真实 Issue',
+        item.id + ' 代码事实',
+        !!fact &&
+          fact.decision === expected.decision &&
+          decisionLine !== undefined &&
+          fact.line === decisionLine &&
+          branchLines.every((line) => line !== undefined && fact.branches.includes(line)),
+      )
+    }
+  }
+}
 console.log(JSON.stringify(groups, null, 2))

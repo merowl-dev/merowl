@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "description": "Merowl 公开试点仓库的真实 Issue 样本。只包含公开内容，来源为 issueUrl 与 commit；分支预期使用当前工作树源码中的唯一标记核验。",
+  "cases": [
+    {
+      "id": "merowl-2",
+      "repository": "merowl-dev/merowl",
+      "commit": "774c68f6e7b0df1178d605130b1f0b46ca32faf2",
+      "issueUrl": "https://github.com/merowl-dev/merowl/issues/2",
+      "number": 2,
+      "title": "[M3-02 联调] eventPlan 遇到同时命中允许和排除标签的 Issue 时应如何处理？",
+      "body": "这是 Merowl 官方联调测试工单，用于验证自动同步、代码定位与人工审批，无需社区成员处理。\n\n模拟场景：机器人启用了问题分析，订阅 issues.opened，includeLabels 配置 bug，excludeLabels 配置 skip。一条由用户创建的 Issue 同时带有 bug 和 skip。\n\n请核对 packages/core/src/bot-events.ts 中 eventPlan 的判断顺序，说明 matched 和 reasons 的预期结果，并建议一条回归测试。此场景仅为规则咨询，不代表已确认缺陷。",
+      "file": "packages/core/src/bot-events.ts",
+      "expected": {
+        "triage": { "kind": "question", "priority": "P3", "labels": ["question"] },
+        "branch": {
+          "decision": "matched",
+          "line": "const matched =",
+          "branches": ["rules.excludeLabels.some", "rules.includeLabels.length"]
+        }
+      }
+    },
+    {
+      "id": "merowl-1",
+      "repository": "merowl-dev/merowl",
+      "commit": "774c68f6e7b0df1178d605130b1f0b46ca32faf2",
+      "issueUrl": "https://github.com/merowl-dev/merowl/issues/1",
+      "number": 1,
+      "title": "Issues模板",
+      "body": "测试模板",
+      "note": "模板工单，用于验证缺少代码线索时仍按规则分类且不生成确定缺陷结论。",
+      "expected": {
+        "triage": { "kind": "other", "priority": "P3", "labels": ["needs-triage"] }
+      }
+    }
+  ]
+}
