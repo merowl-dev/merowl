@@ -1,0 +1,16 @@
+[Unit]
+Description=Merowl loopback %i
+StartLimitIntervalSec=300
+StartLimitBurst=12
+
+[Service]
+Type=simple
+UMask=0077
+NoNewPrivileges=yes
+ExecStart=/bin/bash %h/merowl-prod/current/deploy/service.sh %i
+Restart=always
+RestartSec=6s
+TimeoutStopSec=45s
+
+[Install]
+WantedBy=default.target

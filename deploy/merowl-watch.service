@@ -1,0 +1,7 @@
+[Unit]
+Description=Merowl loopback health check
+
+[Service]
+Type=oneshot
+NoNewPrivileges=yes
+ExecStart=/bin/bash %h/merowl-prod/current/deploy/watchdog.sh
