@@ -1,12 +1,44 @@
+/* ==========================================================================
+   AuthNexus Design · brand.css — Merowl 品牌覆盖入口
+   --------------------------------------------------------------------------
+   来源：authnexus-design v0.1.0（源仓库 yimolab/authnexus-design，基准 695bc6b）
+   用法：本项目只在此文件覆盖品牌项，其余令牌（tokens.css）与样式（base /
+         components / motion / shell.css）保持上游原样。
+   可改项：① 品牌强调色 --acid（及配套 --on-acid、--focus）
+           ② 品牌标识双色 --logo-*
+           ③ 字体族 --font-sans / --font-mono（自托管字体见 fonts/）
+   ========================================================================== */
+
 :root {
-  --acid: #4927ac;
-  --on-acid: #fff;
-  --focus: #6040ce;
-  --font-sans: "Albert Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "IBM Plex Mono", monospace;
+  /* ① 品牌强调色：Merowl 紫（只做强调与品牌时刻——主行动按钮仍遵循鉴枢墨黑主按钮） */
+  --acid:     #4927ac;
+  /* 落在 --acid 实底上的文字色 */
+  --on-acid:  #ffffff;
+  /* 焦点环：与品牌紫同源并保证浅色底上的对比度 */
+  --focus:    #6040ce;
+
+  /* ② 品牌标识双色（随主题反转，保证两种模式下都清晰） */
+  --logo-bg: #4927ac;
+  --logo-fg: #ffffff;
+
+  /* ③ 字体族（中文走系统字体栈，不随包） */
+  --font-sans: "Albert Sans", "PingFang SC", "HarmonyOS Sans SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
+
 [data-theme="dark"] {
-  --acid: #baa9ff;
+  /* 深色模式使用更亮的紫色，保证深底上的强调与焦点可见 */
+  --acid:    #baa9ff;
   --on-acid: #21193a;
-  --focus: #baa9ff;
+  --focus:   #baa9ff;
+
+  --logo-bg: #baa9ff;
+  --logo-fg: #21193a;
 }
+
+/* .anx-btn--acid 的两档 hover 在上游 base.css 中是随品牌绿写死的字面值，
+   品牌换成紫色后在此同步为紫色档位（不改动 frozen 的 base.css）。 */
+.anx-btn--acid:hover { background: #3d1f96; }
+.anx-btn--acid:active { background: #32177f; }
+[data-theme="dark"] .anx-btn--acid:hover { background: #cfc3ff; }
+[data-theme="dark"] .anx-btn--acid:active { background: #ddd5ff; }

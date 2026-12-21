@@ -5,6 +5,10 @@ import { request, RequestError } from './session'
 import { locationHash } from './code-view'
 import Knowledge from './Knowledge.vue'
 import Icon from './design/vue/ui/Icon.vue'
+import SelectMenu from './design/vue/ui/SelectMenu.vue'
+import Badge from './design/vue/ui/Badge.vue'
+import AlertBox from './design/vue/ui/AlertBox.vue'
+import EmptyState from './design/vue/ui/EmptyState.vue'
 const props = defineProps<{ space: string }>()
 const emit = defineEmits<{ error: [e: unknown]; open: [hash: string] }>()
 const root = 'workspaces/' + props.space + '/repositories'
@@ -16,15 +20,17 @@ const files = shallowRef<CodeFile[]>([]),
   error = ref(''),
   loading = ref(true)
 const api = computed(() => root + '/' + current.value?.id + '/snapshots/' + snapshot.value?.id)
-const repoMenu = ref<HTMLDetailsElement>(),
-  snapshotMenu = ref<HTMLDetailsElement>()
-function exclusive(active?: HTMLDetailsElement, other?: HTMLDetailsElement) {
-  if (active?.open && other) other.open = false
-}
-function closeMenus() {
-  if (repoMenu.value) repoMenu.value.open = false
-  if (snapshotMenu.value) snapshotMenu.value.open = false
-}
+const repoOptions = computed(() =>
+  repos.value.map((r) => ({ value: r.id, label: r.github?.fullName ?? r.mountKey })),
+)
+const snapshotOptions = computed(() =>
+  (versions.value?.history ?? [])
+    .filter((v) => v.stats)
+    .map((v) => ({
+      value: v.id,
+      label: `${v.ref} · ${v.commit.slice(0, 10)} · ${new Date(v.indexedAt).toLocaleString()}`,
+    })),
+)
 let seq = 0
 onBeforeUnmount(() => seq++)
 function fail(e: unknown) {
@@ -34,7 +40,6 @@ function fail(e: unknown) {
   else error.value = '知识中心暂时不可用，请刷新后重试。'
 }
 async function choose(repo?: Repository, version?: Snapshot) {
-  closeMenus()
   versions.value = undefined
   const id = ++seq
   loading.value = true
@@ -66,6 +71,14 @@ async function choose(repo?: Repository, version?: Snapshot) {
     if (id === seq) loading.value = false
   }
 }
+function pickRepo(id: string) {
+  const repo = repos.value.find((r) => r.id === id)
+  if (repo) void choose(repo)
+}
+function pickSnapshot(id: string) {
+  const version = versions.value?.history.find((v) => v.id === id)
+  if (version && current.value) void choose(current.value, version)
+}
 function open(file: string, line: number) {
   if (current.value && snapshot.value)
     emit('open', locationHash(current.value.id, snapshot.value.id, file, line, line))
@@ -73,49 +86,45 @@ function open(file: string, line: number) {
 onMounted(() => choose())
 </script>
 <template>
-  <div class="stack hub">
-    <div class="row scope" @keydown.esc="closeMenus">
-      <Icon name="folder" />
-      <details ref="repoMenu" @toggle="exclusive(repoMenu, snapshotMenu)" v-if="current" :key="current.id">
-        <summary>{{ current.github?.fullName ?? current.mountKey }} ▾</summary>
-        <div class="stack panel box picker">
-          <button
-            class="option"
-            v-for="repo in repos"
-            :key="repo.id"
-            :aria-pressed="repo.id === current.id"
-            :disabled="loading"
-            @click="choose(repo)"
-          >
-            {{ repo.github?.fullName ?? repo.mountKey }}
-          </button>
-        </div>
-      </details>
-      <details
-        ref="snapshotMenu"
-        @toggle="exclusive(snapshotMenu, repoMenu)"
-        v-if="versions && current"
-        :key="snapshot?.id"
+  <div class="anx-stack-4 hub">
+    <div class="anx-row-3 anx-wrap scope">
+      <Icon name="folder" :size="18" />
+      <div v-if="current" class="scope-control">
+        <SelectMenu
+          :model-value="current.id"
+          :options="repoOptions"
+          :disabled="loading"
+          aria-label="选择仓库"
+          placeholder="选择仓库"
+          @update:model-value="pickRepo"
+        />
+      </div>
+      <div v-if="versions && current" class="scope-control scope-control--wide">
+        <SelectMenu
+          :model-value="snapshot?.id || ''"
+          :options="snapshotOptions"
+          :disabled="loading"
+          aria-label="选择快照"
+          placeholder="选择快照"
+          @update:model-value="pickSnapshot"
+        />
+      </div>
+      <Badge
+        v-if="snapshot"
+        :text="snapshot.id === versions?.current ? '当前快照' : '历史快照'"
+        :tone="snapshot.id === versions?.current ? 'ok' : 'warn'"
+      />
+      <button
+        type="button"
+        class="anx-btn anx-btn--ghost anx-btn--sm anx-push"
+        :disabled="loading"
+        @click="choose()"
       >
-        <summary>{{ snapshot?.ref ?? '选择快照' }} · {{ snapshot?.commit.slice(0, 10) }} ▾</summary>
-        <div class="stack panel box picker">
-          <button
-            class="option"
-            v-for="v in versions.history"
-            :key="v.id"
-            :disabled="loading || !v.stats"
-            @click="choose(current, v)"
-          >
-            {{ v.ref }} · {{ v.commit.slice(0, 10) }} · {{ new Date(v.indexedAt).toLocaleString()
-            }}{{ v.stats ? '' : ' · 仅清单' }}
-          </button>
-        </div>
-      </details>
-      <small v-if="snapshot">{{ snapshot.id === versions?.current ? '当前快照' : '历史快照' }}</small>
-      <button class="link end" :disabled="loading" @click="choose()">刷新仓库</button>
+        <Icon name="refresh" />刷新仓库
+      </button>
     </div>
-    <p v-if="loading" role="status">读取已授权的仓库…</p>
-    <p v-else-if="error" role="alert">{{ error }}</p>
+    <p v-if="loading" role="status" class="anx-t-muted">读取已授权的仓库…</p>
+    <AlertBox v-else-if="error" tone="danger" :text="error" />
     <Knowledge
       v-else-if="snapshot"
       :key="api"
@@ -127,36 +136,25 @@ onMounted(() => choose())
       @open="open"
       @error="fail"
     />
-    <div v-else class="panel box stack">
-      <h2>{{ current ? '当前仓库还没有源码索引' : '尚无可用仓库' }}</h2>
-      <p>请先在「项目仓库」接入仓库并建立源码索引，或切换到已授权的快照。</p>
+    <div v-else class="anx-panel">
+      <EmptyState
+        icon="database"
+        :title="current ? '当前仓库还没有源码索引' : '尚无可用仓库'"
+        text="请先在「项目仓库」接入仓库并建立源码索引，或切换到已授权的快照。"
+      />
     </div>
   </div>
 </template>
 <style scoped>
 .scope {
-  flex-wrap: wrap;
   position: relative;
 }
-summary {
-  list-style: none;
-  cursor: pointer;
-  color: var(--purple-text);
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.picker {
-  position: absolute;
-  z-index: 5;
-  max-height: 300px;
-  overflow: auto;
+.scope-control {
+  flex: 0 1 300px;
+  min-width: min(220px, 100%);
   max-width: 100%;
-  min-width: min(260px, 100%);
-  left: 0;
-  margin-top: 10px;
-  box-shadow: var(--shadow-pop);
 }
-details {
-  max-width: 100%;
+.scope-control--wide {
+  flex: 0 1 420px;
 }
 </style>

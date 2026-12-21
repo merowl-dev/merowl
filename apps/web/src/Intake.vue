@@ -15,6 +15,8 @@ import type {
 import { request, RequestError } from './session'
 import { parseDocument } from './import-document'
 import { sections } from './sections'
+import AlertBox from './design/vue/ui/AlertBox.vue'
+import Icon from './design/vue/ui/Icon.vue'
 const props = defineProps<{ api: string; files: CodeFile[] }>()
 const emit = defineEmits<{
   error: [e: unknown]
@@ -70,6 +72,13 @@ const blocked = computed(() =>
 )
 const work = computed(() => batch.value?.rows.some((r) => r.status === 'queued' || r.status === 'sending'))
 const done = computed(() => batch.value?.rows.filter((r) => r.status === 'done').length ?? 0)
+const feedbackTone = computed(() =>
+  feedback.value.startsWith('资料已保存') ||
+  feedback.value.startsWith('已确认') ||
+  feedback.value.startsWith('已忽略')
+    ? 'ok'
+    : 'danger',
+)
 let timer: number | undefined,
   disposed = false
 onBeforeUnmount(() => {
@@ -210,6 +219,9 @@ function selectAll() {
   const yes = chosen.value.length !== drafts.value.length
   for (const d of drafts.value) d.selected = yes
 }
+function setKind(d: Draft, k: string) {
+  if (k in kindNames) d.kind = k as KnowledgeKind
+}
 function review(accept: boolean) {
   const b = batch.value
   if (!b) return
@@ -222,103 +234,186 @@ function review(accept: boolean) {
 }
 </script>
 <template>
-  <div class="stack intake">
-    <details class="panel box">
-      <summary>外部资料 · {{ materials.length }} 份</summary>
-      <div class="stack">
-        <small
-          >本机解析 UTF-8 TXT、Markdown、DOCX 正文、带文字层的 PDF。单文件 8 MiB、100 页、4
-          万字符以内。请先检查授权和敏感信息。</small
-        >
-        <input
-          type="file"
-          aria-label="选择外部资料"
-          :disabled="busy"
-          accept=".md,.markdown,.pdf,.docx,.txt"
-          @change="read"
-        />
-        <div class="row">
-          <button class="secondary" v-for="m in materials" :key="m.id" :disabled="busy" @click="show(m)">
+  <div class="anx-stack-4 intake">
+    <details class="anx-panel sources">
+      <summary class="sources__summary">外部资料 · {{ materials.length }} 份</summary>
+      <div class="anx-panel__body anx-stack-4">
+        <p class="anx-t-muted anx-t-sm">
+          本机解析 UTF-8 TXT、Markdown、DOCX 正文、带文字层的 PDF。单文件 8 MiB、100 页、4
+          万字符以内。请先检查授权和敏感信息。
+        </p>
+        <label class="anx-btn anx-btn--ghost anx-btn--sm file-btn" :class="{ 'file-btn--disabled': busy }">
+          <Icon name="file" :size="14" /> 选择外部资料
+          <input
+            class="file-input"
+            type="file"
+            aria-label="选择外部资料"
+            :disabled="busy"
+            accept=".md,.markdown,.pdf,.docx,.txt"
+            @change="read"
+          />
+        </label>
+        <div class="anx-row-2 anx-wrap">
+          <button
+            type="button"
+            v-for="m in materials"
+            :key="m.id"
+            class="anx-btn anx-btn--sm choice-btn"
+            :class="selectedDoc?.id === m.id ? 'anx-btn--primary' : 'anx-btn--ghost'"
+            :aria-pressed="selectedDoc?.id === m.id"
+            :disabled="busy"
+            @click="show(m)"
+          >
             {{ m.name }} · {{ m.digest.slice(0, 8) }}
           </button>
         </div>
         <template v-if="content">
-          <b>{{ name }} · {{ content.length }} 字符</b>
+          <b class="anx-t-sm">{{ name }} · {{ content.length }} 字符</b>
           <template v-if="!selectedDoc">
-            <label
-              >文本预览与脱敏<textarea v-model="content" class="anx-textarea" rows="6" maxlength="40000" />
-            </label>
-            <small
-              >仅保存文件名及上方文本到当前快照，空间所有者和管理员可见。不会上传原文件或调用模型。</small
-            >
-            <button class="secondary" :disabled="busy || content.trim().length < 4" @click="save">
-              确认保存资料
-            </button>
+            <div class="anx-field">
+              <label class="anx-field__label" for="intake-content">文本预览与脱敏</label>
+              <textarea
+                id="intake-content"
+                v-model="content"
+                class="anx-textarea"
+                rows="6"
+                maxlength="40000"
+              />
+            </div>
+            <p class="anx-t-muted anx-t-xs">
+              仅保存文件名及上方文本到当前快照，空间所有者和管理员可见。不会上传原文件或调用模型。
+            </p>
+            <div>
+              <button
+                type="button"
+                class="anx-btn anx-btn--primary"
+                :disabled="busy || content.trim().length < 4"
+                @click="save"
+              >
+                <span v-if="busy" class="anx-btn__spinner" aria-hidden="true"></span>
+                确认保存资料
+              </button>
+            </div>
           </template>
           <template v-else>
-            <div class="row">
-              <button class="link" :disabled="first === 0" @click="first -= 5">上一组</button
-              ><small>共 {{ parts.length }} 段</small
-              ><button class="link" :disabled="first + 5 >= parts.length" @click="first += 5">下一组</button>
-            </div>
-            <article v-for="p in parts.slice(first, first + 5)" :key="p.offset">
-              <small>第 {{ p.line }} 行</small>
-              <p>{{ p.body }}</p>
-              <button class="link" @click="emit('manual', selectedDoc.id, name, p.line, p.body)">
-                导入知识草稿
+            <div class="anx-row-2 anx-wrap">
+              <button
+                type="button"
+                class="anx-btn anx-btn--quiet anx-btn--sm"
+                :disabled="first === 0"
+                @click="first -= 5"
+              >
+                上一组
               </button>
+              <span class="anx-t-xs anx-t-muted">共 {{ parts.length }} 段</span>
+              <button
+                type="button"
+                class="anx-btn anx-btn--quiet anx-btn--sm"
+                :disabled="first + 5 >= parts.length"
+                @click="first += 5"
+              >
+                下一组
+              </button>
+            </div>
+            <article v-for="p in parts.slice(first, first + 5)" :key="p.offset" class="anx-stack-2 item">
+              <small class="anx-t-xs anx-t-muted">第 {{ p.line }} 行</small>
+              <p class="anx-t-sm source-text">{{ p.body }}</p>
+              <div>
+                <button
+                  type="button"
+                  class="anx-btn anx-btn--quiet anx-btn--sm"
+                  @click="emit('manual', selectedDoc.id, name, p.line, p.body)"
+                >
+                  导入知识草稿
+                </button>
+              </div>
             </article>
           </template>
         </template>
       </div>
     </details>
-    <details open class="panel box">
-      <summary>批量 AI 提取 · 已选 {{ checked.length }} / 32</summary>
-      <div class="stack">
-        <small
-          >按目录筛选扫描结果，每项取定位行起最多 20 行、2600
-          字节。每页可单独建批，请在启动前核对所有选段。旧索引没有目录时先增量更新。</small
-        >
-        <div class="row">
+    <details open class="anx-panel sources">
+      <summary class="sources__summary">批量 AI 提取 · 已选 {{ checked.length }} / 32</summary>
+      <div class="anx-panel__body anx-stack-4">
+        <p class="anx-t-muted anx-t-sm">
+          按目录筛选扫描结果，每项取定位行起最多 20 行、2600
+          字节。每页可单独建批，请在启动前核对所有选段。旧索引没有目录时先增量更新。
+        </p>
+        <div class="anx-row-2 anx-wrap">
           <input
             v-model.trim="filter"
             @input="offset = 0"
-            class="anx-input"
+            class="anx-input filter-input"
             placeholder="筛选目录、文件或资料"
             aria-label="批量筛选"
-          /><button
-            class="secondary"
+          />
+          <button
+            type="button"
+            class="anx-btn anx-btn--ghost anx-btn--sm"
             @click="checked = visible.map(({ id, line, material }) => ({ id, line, material }))"
           >
-            仅选本页</button
-          ><button class="link" @click="checked = []">清空选择</button>
+            仅选本页
+          </button>
+          <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm" @click="checked = []">
+            清空选择
+          </button>
         </div>
-        <div class="row">
-          <button class="link" :disabled="!offset" @click="offset -= 32">上一页</button
-          ><small>{{ readable.length ? offset + 1 : 0 }} / {{ readable.length }} 项</small
-          ><button class="link" :disabled="offset + 32 >= readable.length" @click="offset += 32">
+        <div class="anx-row-2 anx-wrap">
+          <button
+            type="button"
+            class="anx-btn anx-btn--quiet anx-btn--sm"
+            :disabled="!offset"
+            @click="offset -= 32"
+          >
+            上一页
+          </button>
+          <span class="anx-t-xs anx-t-muted">
+            {{ readable.length ? offset + 1 : 0 }} / {{ readable.length }} 项
+          </span>
+          <button
+            type="button"
+            class="anx-btn anx-btn--quiet anx-btn--sm"
+            :disabled="offset + 32 >= readable.length"
+            @click="offset += 32"
+          >
             下一页
           </button>
         </div>
-        <div class="selection">
-          <div v-for="r in visible" :key="r.id" class="row">
-            <label
-              ><input
+        <div class="anx-stack-2 selection">
+          <div v-for="r in visible" :key="r.id" class="selection-row">
+            <label class="anx-checkline">
+              <input
                 type="checkbox"
                 :disabled="checked.length >= 32 && !checked.some((x) => x.id === r.id)"
                 :checked="checked.some((x) => x.id === r.id)"
                 @change="toggle(r)"
               />
-              {{ r.material ? '资料 · ' : '' }}{{ r.name }}</label
+              <span class="anx-checkline__text">
+                {{ r.material ? '资料 · ' : '' }}{{ r.name }}
+              </span>
+            </label>
+            <label
+              class="anx-row-2 line-field"
+              v-for="item in checked.filter((x) => x.id === r.id)"
+              :key="item.id"
             >
-            <label class="end" v-for="item in checked.filter((x) => x.id === r.id)" :key="item.id"
-              >定位行 <input type="number" class="anx-input" min="1" max="1000000" v-model.number="item.line"
-            /></label>
+              <span class="anx-t-xs anx-t-muted">定位行</span>
+              <input
+                type="number"
+                class="anx-input line-input"
+                min="1"
+                max="1000000"
+                aria-label="定位行"
+                v-model.number="item.line"
+              />
+            </label>
           </div>
         </div>
-        <div class="row">
+        <div class="anx-row-2 anx-wrap">
           <button
-            class="secondary"
+            type="button"
+            class="anx-btn anx-btn--sm choice-btn"
+            :class="model === m.id ? 'anx-btn--primary' : 'anx-btn--ghost'"
             v-for="m in models"
             :key="m.id"
             :aria-pressed="model === m.id"
@@ -327,158 +422,290 @@ function review(accept: boolean) {
             {{ m.model }} · {{ m.credentialName ?? '免密' }} · {{ m.endpoint }}
           </button>
         </div>
-        <small v-if="!models.length">启用模型后可提取，手动导入不需要模型。</small>
-        <button class="anx-btn primary" :disabled="busy || !checked.length || !model" @click="plan">
-          生成批次预览
+        <p v-if="!models.length" class="anx-t-muted anx-t-xs">启用模型后可提取，手动导入不需要模型。</p>
+        <div>
+          <button
+            type="button"
+            class="anx-btn anx-btn--primary"
+            :disabled="busy || !checked.length || !model"
+            @click="plan"
+          >
+            <span v-if="busy" class="anx-btn__spinner" aria-hidden="true"></span>
+            生成批次预览
+          </button>
+        </div>
+      </div>
+    </details>
+    <div v-if="feedback" role="status">
+      <AlertBox :tone="feedbackTone" :text="feedback" />
+    </div>
+    <details v-if="history.length" class="anx-panel sources">
+      <summary class="sources__summary">我的批次 · 最近 {{ history.length }} 个</summary>
+      <div class="anx-panel__body anx-stack-2">
+        <button
+          v-for="b in history"
+          :key="b.id"
+          type="button"
+          class="anx-btn anx-btn--ghost anx-btn--sm anx-btn--block choice-btn"
+          :disabled="busy"
+          @click="openBatch(b.id)"
+        >
+          {{ new Date(b.createdAt).toLocaleString() }} · {{ b.model }} · {{ b.count }} 项 ·
+          {{ b.id.slice(0, 8) }}
         </button>
       </div>
     </details>
-    <p v-if="feedback" role="status">{{ feedback }}</p>
-    <details v-if="history.length" class="panel box">
-      <summary>我的批次 · 最近 {{ history.length }} 个</summary>
-      <button v-for="b in history" :key="b.id" class="option" :disabled="busy" @click="openBatch(b.id)">
-        {{ new Date(b.createdAt).toLocaleString() }} · {{ b.model }} · {{ b.count }} 项 ·
-        {{ b.id.slice(0, 8) }}
-      </button>
-    </details>
-    <section v-if="batch" class="panel box stack">
-      <div class="row">
-        <h3>批次 {{ batch.id.slice(0, 8) }} · {{ batch.count }} 项</h3>
-        <button class="link end" :disabled="busy" @click="openBatch(batch.id)">刷新进度</button>
-      </div>
-      <b>{{ batch.model }} · {{ batch.endpoint }}</b>
-      <p>
-        预计输入 {{ batch.rows.reduce((sum, r) => sum + r.estimate, 0) }} Token · 每项最多输出 512 Token ·
-        总预留 ¥{{ Number(batch.total) }}
-      </p>
-      <small
-        >启动前报价有效 10 分钟。启动后 24
-        小时内可暂停和继续。暂停或取消不会撤回已经发送的内容。遇失败或未知费用请核账并取消剩余任务。</small
-      >
-      <progress :value="done" :max="batch.count" />
-      <div role="status">
-        {{
-          batch.status === 'cancelled'
-            ? '已取消'
-            : blocked
-              ? '已中止'
-              : done === batch.count
-                ? '已完成'
-                : status[batch.status]
-        }}
-        · 已完成 {{ done }} / {{ batch.count }} · 新候选 {{ drafts.length }} 条 · 无候选
-        {{ batch.rows.filter((r) => r.status === 'done' && !r.result?.drafts?.length).length }} 项
-      </div>
-      <details v-for="r in batch.rows" :key="r.id">
-        <summary>{{ task[r.status] }} · {{ r.evidence[0]?.path }} · ¥{{ Number(r.reserved) }}</summary>
-        <p v-if="r.failure">{{ r.failure }}</p>
-        <small
-          >第 {{ r.evidence[0]?.line }}–{{ r.evidence[0]?.endLine }} 行 · 实际费用
-          {{ r.cost === null ? '待确定' : '¥' + Number(r.cost) }}</small
-        >
-        <pre>{{ r.evidence[0]?.excerpt }}</pre>
-        <p>{{ r.answer }}</p>
-        <small v-if="r.result?.drafts?.length"
-          >已审核 {{ Object.keys(r.reviews).length }} / {{ r.result.drafts.length }} 条</small
-        >
-      </details>
-      <template v-if="batch.status === 'preview'">
-        <small>确认将上述全部选段、相对路径或资料名称发送到所示端点。请检查数据授权与费用。</small>
-        <button class="anx-btn primary" :disabled="busy" @click="control('start')">确认发送并启动</button>
-      </template>
-      <div v-if="work" class="row">
-        <button
-          v-if="!blocked && batch.status === 'running'"
-          class="secondary"
-          :disabled="busy"
-          @click="control('pause')"
-        >
-          暂停批次</button
-        ><button
-          v-if="!blocked && batch.status === 'paused'"
-          class="secondary"
-          :disabled="busy"
-          @click="control('resume')"
-        >
-          继续批次</button
-        ><button class="link" :disabled="busy" @click="control('cancel')">取消未发送项</button>
-      </div>
-      <template v-if="drafts.length">
-        <h3>候选审核 · {{ drafts.length }}</h3>
-        <small>核对选段和类型，人工勾选后方可入库。已确认内容对管理员和所有者可见。</small>
-        <label
-          ><input type="checkbox" :checked="chosen.length === drafts.length" @change="selectAll" />
-          全选候选</label
-        >
-        <article v-for="d in drafts" :key="d.id + d.index" class="stack">
-          <label><input type="checkbox" v-model="d.selected" /> {{ d.ref }}</label>
-          <div class="row">
-            <button
-              class="secondary"
-              v-for="(label, key) in kindNames"
-              :key="key"
-              :aria-pressed="d.kind === key"
-              @click="d.kind = key"
-            >
-              {{ label }}
+    <section v-if="batch" class="anx-panel">
+      <div class="anx-panel__body anx-stack-4">
+        <div class="anx-row-2 anx-wrap">
+          <h3 class="anx-t-h3">批次 {{ batch.id.slice(0, 8) }} · {{ batch.count }} 项</h3>
+          <button
+            type="button"
+            class="anx-btn anx-btn--quiet anx-btn--sm anx-push"
+            :disabled="busy"
+            @click="openBatch(batch.id)"
+          >
+            刷新进度
+          </button>
+        </div>
+        <b class="anx-t-sm">{{ batch.model }} · {{ batch.endpoint }}</b>
+        <p class="anx-t-sm">
+          预计输入 {{ batch.rows.reduce((sum, r) => sum + r.estimate, 0) }} Token · 每项最多输出 512 Token ·
+          总预留 ¥{{ Number(batch.total) }}
+        </p>
+        <p class="anx-t-muted anx-t-xs">
+          启动前报价有效 10 分钟。启动后 24
+          小时内可暂停和继续。暂停或取消不会撤回已经发送的内容。遇失败或未知费用请核账并取消剩余任务。
+        </p>
+        <progress class="budget-progress" :value="done" :max="batch.count" />
+        <div role="status" class="anx-t-sm">
+          {{
+            batch.status === 'cancelled'
+              ? '已取消'
+              : blocked
+                ? '已中止'
+                : done === batch.count
+                  ? '已完成'
+                  : status[batch.status]
+          }}
+          · 已完成 {{ done }} / {{ batch.count }} · 新候选 {{ drafts.length }} 条 · 无候选
+          {{ batch.rows.filter((r) => r.status === 'done' && !r.result?.drafts?.length).length }} 项
+        </div>
+        <details v-for="r in batch.rows" :key="r.id" class="disclosure">
+          <summary>
+            {{ task[r.status] }} · {{ r.evidence[0]?.path }} · ¥{{ Number(r.reserved) }}
+          </summary>
+          <div class="anx-stack-2 disclosure-body">
+            <AlertBox v-if="r.failure" tone="danger" :text="r.failure" />
+            <small class="anx-t-xs anx-t-muted">
+              第 {{ r.evidence[0]?.line }}–{{ r.evidence[0]?.endLine }} 行 · 实际费用
+              {{ r.cost === null ? '待确定' : '¥' + Number(r.cost) }}
+            </small>
+            <pre class="anx-code anx-code--wrap">{{ r.evidence[0]?.excerpt }}</pre>
+            <p class="anx-t-sm source-text">{{ r.answer }}</p>
+            <small v-if="r.result?.drafts?.length" class="anx-t-xs anx-t-muted">
+              已审核 {{ Object.keys(r.reviews).length }} / {{ r.result.drafts.length }} 条
+            </small>
+          </div>
+        </details>
+        <template v-if="batch.status === 'preview'">
+          <AlertBox
+            tone="warn"
+            text="确认将上述全部选段、相对路径或资料名称发送到所示端点。请检查数据授权与费用。"
+          />
+          <div>
+            <button type="button" class="anx-btn anx-btn--primary" :disabled="busy" @click="control('start')">
+              <span v-if="busy" class="anx-btn__spinner" aria-hidden="true"></span>
+              确认发送并启动
             </button>
           </div>
-          <textarea aria-label="候选正文" v-model="d.body" class="anx-textarea" rows="2" maxlength="300" />
-        </article>
-        <div class="row">
+        </template>
+        <div v-if="work" class="anx-row-2 anx-wrap">
           <button
-            class="anx-btn primary"
-            :disabled="busy || !chosen.length || chosen.some((d) => d.body.trim().length < 4)"
-            @click="review(true)"
+            v-if="!blocked && batch.status === 'running'"
+            type="button"
+            class="anx-btn anx-btn--ghost anx-btn--sm"
+            :disabled="busy"
+            @click="control('pause')"
           >
-            确认所选入库</button
-          ><button class="secondary" :disabled="busy || !chosen.length" @click="review(false)">
-            忽略所选
+            暂停批次
           </button>
-        </div></template
-      >
+          <button
+            v-if="!blocked && batch.status === 'paused'"
+            type="button"
+            class="anx-btn anx-btn--ghost anx-btn--sm"
+            :disabled="busy"
+            @click="control('resume')"
+          >
+            继续批次
+          </button>
+          <button
+            type="button"
+            class="anx-btn anx-btn--danger-quiet anx-btn--sm"
+            :disabled="busy"
+            @click="control('cancel')"
+          >
+            取消未发送项
+          </button>
+        </div>
+        <template v-if="drafts.length">
+          <h3 class="anx-t-h3">候选审核 · {{ drafts.length }}</h3>
+          <p class="anx-t-muted anx-t-sm">核对选段和类型，人工勾选后方可入库。已确认内容对管理员和所有者可见。</p>
+          <label class="anx-checkline">
+            <input type="checkbox" :checked="chosen.length === drafts.length" @change="selectAll" />
+            <span class="anx-checkline__text">全选候选</span>
+          </label>
+          <article v-for="d in drafts" :key="d.id + d.index" class="anx-stack-3 item">
+            <label class="anx-checkline">
+              <input type="checkbox" v-model="d.selected" />
+              <span class="anx-checkline__text">{{ d.ref }}</span>
+            </label>
+            <div class="anx-row-2 anx-wrap">
+              <button
+                type="button"
+                class="anx-btn anx-btn--sm"
+                :class="d.kind === key ? 'anx-btn--primary' : 'anx-btn--ghost'"
+                v-for="(label, key) in kindNames"
+                :key="key"
+                :aria-pressed="d.kind === key"
+                @click="setKind(d, key)"
+              >
+                {{ label }}
+              </button>
+            </div>
+            <div class="anx-field">
+              <label class="anx-field__label" :for="'draft-body-' + d.id + '-' + d.index">候选正文</label>
+              <textarea
+                :id="'draft-body-' + d.id + '-' + d.index"
+                aria-label="候选正文"
+                v-model="d.body"
+                class="anx-textarea"
+                rows="2"
+                maxlength="300"
+              />
+            </div>
+          </article>
+          <div class="anx-row-2 anx-wrap">
+            <button
+              type="button"
+              class="anx-btn anx-btn--primary"
+              :disabled="busy || !chosen.length || chosen.some((d) => d.body.trim().length < 4)"
+              @click="review(true)"
+            >
+              <span v-if="busy" class="anx-btn__spinner" aria-hidden="true"></span>
+              确认所选入库
+            </button>
+            <button
+              type="button"
+              class="anx-btn anx-btn--ghost anx-btn--sm"
+              :disabled="busy || !chosen.length"
+              @click="review(false)"
+            >
+              忽略所选
+            </button>
+          </div>
+        </template>
+      </div>
     </section>
   </div>
 </template>
 <style scoped>
-summary {
+.sources__summary {
   cursor: pointer;
+  padding: 20px 24px;
+  font-size: 16px;
   font-weight: 600;
-  color: var(--purple-text);
-  margin-bottom: 8px;
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+}
+.sources[open] > .sources__summary {
+  border-bottom: 1px solid var(--border);
+}
+.file-btn {
+  position: relative;
+  overflow: hidden;
+  align-self: flex-start;
+}
+.file-btn:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.file-btn--disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+.filter-input {
+  flex: 1;
+  min-width: min(200px, 100%);
+  width: auto;
 }
 .selection {
-  max-height: 300px;
+  max-height: 320px;
   overflow: auto;
 }
-.selection > .row,
-article {
+.selection-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   border-top: 1px solid var(--border);
   padding: 10px 0;
 }
-.row {
-  flex-wrap: wrap;
+.selection-row .anx-checkline {
+  min-width: 0;
 }
-button,
-input,
-progress {
-  max-width: 100%;
+.line-field {
+  flex: 0 0 auto;
 }
-input[type='number'] {
-  width: 88px;
+.line-input {
+  width: 96px;
 }
-pre,
-p {
-  margin: 4px 0;
+.item {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.source-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-[aria-pressed='true'] {
-  color: var(--purple-text);
-  border-color: currentColor;
+.choice-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-progress {
+.budget-progress {
   width: 100%;
-  accent-color: var(--purple-text);
+  accent-color: var(--acid);
+}
+.disclosure > summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.disclosure-body {
+  margin-top: 12px;
+}
+.anx-checkline input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+@media (max-width: 640px) {
+  .sources__summary {
+    padding: 16px 18px;
+    font-size: 15px;
+  }
 }
 </style>

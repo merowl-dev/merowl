@@ -5,6 +5,9 @@ import { request, RequestError } from './session'
 import CodeBrowser from './CodeBrowser.vue'
 import { parseHash } from './code-view'
 import Icon from './design/vue/ui/Icon.vue'
+import Badge from './design/vue/ui/Badge.vue'
+import AlertBox from './design/vue/ui/AlertBox.vue'
+import EmptyState from './design/vue/ui/EmptyState.vue'
 import { confirmDialog } from './design/vue/overlay/manager'
 import { toast } from './design/vue/overlay/toast'
 const props = defineProps<{ workspace: Workspace; compact: boolean; connect: boolean }>()
@@ -29,7 +32,10 @@ const name = ref(''),
 const available = computed(
   () => catalog.value?.mounts.filter((m) => !catalog.value?.items.some((r) => r.mountKey === m)) ?? [],
 )
-const statuses = { active: '已索引', failed: '接入失败', pending: '等待索引' }
+const statuses: Record<string, string> = { active: '已索引', failed: '接入失败', pending: '等待索引' }
+function statusTone(status: string) {
+  return status === 'active' ? 'ok' : status === 'failed' ? 'danger' : 'warn'
+}
 const errors: Record<string, string> = {
   INVALID_REF: '无法解析版本，请检查分支名或仓库是否为空。',
   MOUNT_UNAVAILABLE: '挂载不存在或不是受支持的本地仓库。',
@@ -157,101 +163,184 @@ onBeforeUnmount(() => {
     @refresh="refresh"
     @error="fail"
   />
-  <div v-else class="stack">
-    <section class="panel box stack">
-      <div class="row">
-        <h2>已接入仓库</h2>
-        <small class="count">{{ catalog?.items.length ?? '–' }}</small>
-        <button class="icon end" aria-label="刷新仓库" :disabled="loading" @click="refresh">
-          <Icon name="refresh" />
-        </button>
-      </div>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <p v-if="!catalog && loading">正在读取工作空间…</p>
-      <p v-if="catalog && !catalog.items.length">
-        此空间还没有仓库。{{ connect ? '请选择已授权的只读挂载。' : '请联系工作空间管理员。' }}
-      </p>
-      <article v-for="r in catalog?.items" :key="r.id">
-        <div class="row">
-          <Icon name="folder" /><strong>{{ r.github?.fullName ?? r.mountKey }}</strong
-          ><span class="badge" :class="r.status === 'active' ? 'done' : r.status">{{
-            statuses[r.status]
-          }}</span>
-          <button v-if="connect && r.status === 'active'" class="link end" @click="selected = r.id">
-            查看代码
-          </button>
-          <button class="link" v-if="connect && !compact" :disabled="busy" @click="remove(r)">解绑</button>
+  <div v-else class="anx-stack-5">
+    <section class="anx-panel">
+      <div class="anx-panel__head">
+        <div>
+          <h2>已接入仓库</h2>
+          <p>{{ catalog?.items.length ?? '–' }} 个仓库</p>
         </div>
-        <p>
-          {{ catalog?.projects.find((p) => p.id === r.projectId)?.name }} · {{ r.ref }} · {{ r.count }} 个文件
-        </p>
-        <code v-if="r.commit" :title="r.commit">{{ r.commit }}</code>
-        <small v-else-if="r.failure">{{ errors[r.failure] ?? '索引失败' }} 解绑后可重新接入。</small>
-        <small v-else>正在等待后台执行器，请检查 Worker 和队列状态。</small>
-      </article>
-    </section>
-    <template v-if="!compact && connect && catalog">
-      <div class="split">
-        <form class="panel box stack" @submit.prevent="connectRepo">
-          <h2>接入本地 Git</h2>
-          <p>只索引指定提交的文件清单。未提交改动、子模块、符号链接和排除项不纳入，不会调用模型或写回。</p>
-          <strong>目标项目</strong>
-          <div v-if="catalog.projects.length" class="choices">
-            <button
-              type="button"
-              v-for="p in catalog.projects"
-              :key="p.id"
-              :aria-pressed="projectId === p.id"
-              @click="projectId = p.id"
-            >
-              {{ p.name }}
-            </button>
-          </div>
-          <small v-else>请先创建一个项目。</small>
-          <strong>授权挂载</strong>
-          <div class="choices" v-if="available.length">
-            <button
-              type="button"
-              v-for="key in available"
-              :key="key"
-              :aria-pressed="mount === key"
-              @click="mount = key"
-            >
-              {{ key }}
-            </button>
-          </div>
-          <small v-else-if="catalog.mounts.length">可用挂载均已接入。</small>
-          <small v-else
-            >尚无可用挂载。请让部署者使用下方空间 ID 配置 MEROWL_MOUNTS 和 Worker 只读目录。</small
+        <div class="anx-panel__head-actions">
+          <button
+            type="button"
+            class="anx-iconbtn"
+            aria-label="刷新仓库"
+            title="刷新仓库"
+            :disabled="loading"
+            @click="refresh"
           >
-          <label
-            >版本<input
-              class="anx-input"
-              required
-              maxlength="180"
-              v-model.trim="refName"
-              placeholder="HEAD、分支、标签或提交号"
-          /></label>
-          <button class="anx-btn primary" :disabled="busy || !projectId || !mount || !refName">
-            接入并索引
+            <Icon name="refresh" />
           </button>
-        </form>
-        <div class="stack">
-          <form class="panel box stack" @submit.prevent="project">
-            <h2>创建项目</h2>
-            <label
-              >项目名称<input
-                maxlength="80"
+        </div>
+      </div>
+      <div class="anx-panel__body anx-stack-4">
+        <AlertBox v-if="error" tone="danger" :text="error" />
+        <p v-if="!catalog && loading" class="anx-t-muted" role="status">正在读取工作空间…</p>
+        <EmptyState
+          v-if="catalog && !catalog.items.length"
+          icon="folder"
+          title="此空间还没有仓库"
+          :text="connect ? '请选择已授权的只读挂载。' : '请联系工作空间管理员。'"
+        />
+        <div v-if="catalog?.items.length" class="anx-stack-3">
+          <article v-for="r in catalog.items" :key="r.id" class="anx-stack-2 repo-item">
+            <div class="anx-row-2 anx-wrap">
+              <Icon name="folder" :size="17" />
+              <strong class="repo-name">{{ r.github?.fullName ?? r.mountKey }}</strong>
+              <Badge :text="statuses[r.status] || r.status" :tone="statusTone(r.status)" />
+              <div class="anx-push anx-row-2">
+                <button
+                  v-if="connect && r.status === 'active'"
+                  type="button"
+                  class="anx-btn anx-btn--ghost anx-btn--sm"
+                  @click="selected = r.id"
+                >
+                  查看代码
+                </button>
+                <button
+                  v-if="connect && !compact"
+                  type="button"
+                  class="anx-btn anx-btn--danger-quiet anx-btn--sm"
+                  :disabled="busy"
+                  @click="remove(r)"
+                >
+                  解绑
+                </button>
+              </div>
+            </div>
+            <p class="anx-t-sm anx-t-muted repo-meta">
+              {{ catalog.projects.find((p) => p.id === r.projectId)?.name }} · {{ r.ref }} ·
+              {{ r.count }} 个文件
+            </p>
+            <span v-if="r.commit" class="anx-tag repo-commit" :title="r.commit">{{ r.commit }}</span>
+            <p v-else-if="r.failure" class="anx-t-sm repo-failure">
+              {{ errors[r.failure] ?? '索引失败' }} 解绑后可重新接入。
+            </p>
+            <p v-else class="anx-t-sm anx-t-muted">正在等待后台执行器，请检查 Worker 和队列状态。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <template v-if="!compact && connect && catalog">
+      <div class="anx-grid-2">
+        <form class="anx-panel" @submit.prevent="connectRepo">
+          <div class="anx-panel__head">
+            <div>
+              <h2>接入本地 Git</h2>
+            </div>
+          </div>
+          <div class="anx-panel__body anx-stack-4">
+            <p class="anx-t-muted anx-t-sm">
+              只索引指定提交的文件清单。未提交改动、子模块、符号链接和排除项不纳入，不会调用模型或写回。
+            </p>
+            <div class="anx-stack-2">
+              <span class="anx-field__label">目标项目</span>
+              <div v-if="catalog.projects.length" class="anx-row-2 anx-wrap">
+                <button
+                  type="button"
+                  v-for="p in catalog.projects"
+                  :key="p.id"
+                  class="anx-btn anx-btn--sm"
+                  :class="projectId === p.id ? 'anx-btn--primary' : 'anx-btn--ghost'"
+                  :aria-pressed="projectId === p.id"
+                  @click="projectId = p.id"
+                >
+                  {{ p.name }}
+                </button>
+              </div>
+              <p v-else class="anx-t-muted anx-t-sm">请先创建一个项目。</p>
+            </div>
+            <div class="anx-stack-2">
+              <span class="anx-field__label">授权挂载</span>
+              <div v-if="available.length" class="anx-row-2 anx-wrap">
+                <button
+                  type="button"
+                  v-for="key in available"
+                  :key="key"
+                  class="anx-btn anx-btn--sm"
+                  :class="mount === key ? 'anx-btn--primary' : 'anx-btn--ghost'"
+                  :aria-pressed="mount === key"
+                  @click="mount = key"
+                >
+                  {{ key }}
+                </button>
+              </div>
+              <p v-else-if="catalog.mounts.length" class="anx-t-muted anx-t-sm">
+                可用挂载均已接入。
+              </p>
+              <p v-else class="anx-t-muted anx-t-sm">
+                尚无可用挂载。请让部署者使用下方空间 ID 配置 MEROWL_MOUNTS 和 Worker 只读目录。
+              </p>
+            </div>
+            <div class="anx-field">
+              <label class="anx-field__label" for="repo-ref">版本</label>
+              <input
+                id="repo-ref"
                 class="anx-input"
                 required
-                v-model.trim="name"
-                placeholder="例如：商城服务"
-            /></label>
-            <button class="secondary" :disabled="!name || busy"><Icon name="plus" />创建项目</button>
+                maxlength="180"
+                v-model.trim="refName"
+                placeholder="HEAD、分支、标签或提交号"
+              />
+            </div>
+            <div class="anx-form-actions">
+              <button
+                type="submit"
+                class="anx-btn anx-btn--primary"
+                :disabled="busy || !projectId || !mount || !refName"
+              >
+                接入并索引
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <div class="anx-stack-4">
+          <form class="anx-panel" @submit.prevent="project">
+            <div class="anx-panel__head">
+              <div>
+                <h2>创建项目</h2>
+              </div>
+            </div>
+            <div class="anx-panel__body anx-stack-4">
+              <div class="anx-field">
+                <label class="anx-field__label" for="project-name">项目名称</label>
+                <input
+                  id="project-name"
+                  maxlength="80"
+                  class="anx-input"
+                  required
+                  v-model.trim="name"
+                  placeholder="例如：商城服务"
+                />
+              </div>
+              <div class="anx-form-actions">
+                <button type="submit" class="anx-btn anx-btn--ghost" :disabled="!name || busy">
+                  <Icon name="plus" />创建项目
+                </button>
+              </div>
+            </div>
           </form>
-          <section class="panel box stack">
-            <h2>空间 ID</h2>
-            <code>{{ workspace.id }}</code>
+          <section class="anx-panel">
+            <div class="anx-panel__head">
+              <div>
+                <h2>空间 ID</h2>
+              </div>
+            </div>
+            <div class="anx-panel__body">
+              <span class="anx-tag repo-commit">{{ workspace.id }}</span>
+            </div>
           </section>
         </div>
       </div>
@@ -259,31 +348,25 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
-article {
-  padding-block: 14px;
+.repo-item {
+  padding-top: 14px;
   border-top: 1px solid var(--border);
 }
-article p {
-  font-size: 13px;
-  margin: 9px 0;
-  color: var(--muted-text);
+.repo-item:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
-article .row {
-  flex-wrap: wrap;
-}
-article strong {
+.repo-name {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-article .badge,
-article .link {
-  flex: none;
-}
-code {
-  font-size: 12px;
+.repo-commit {
+  align-self: flex-start;
+  max-width: 100%;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
-[role='alert'] {
+.repo-failure {
   color: var(--danger);
 }
 </style>

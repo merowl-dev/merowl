@@ -9,6 +9,10 @@ import type { CodeFile, CodeBody, Library, KnowledgeKind } from '@merowl/contrac
 import { request, RequestError } from './session'
 import { toast } from './design/vue/overlay/toast'
 import { confirmDialog } from './design/vue/overlay/manager'
+import Badge from './design/vue/ui/Badge.vue'
+import EmptyState from './design/vue/ui/EmptyState.vue'
+import Icon from './design/vue/ui/Icon.vue'
+import TabBar from './design/vue/ui/TabBar.vue'
 const props = defineProps<{
   center?: boolean
   files: CodeFile[]
@@ -21,11 +25,26 @@ const emit = defineEmits<{ open: [file: string, line: number]; error: [e: unknow
 const base = props.api + '/knowledge'
 type Entry = Library['entries'][number]
 type Question = Library['questions'][number]
+type View = 'browse' | 'review' | 'write' | 'sources' | 'intake' | 'map'
 const kinds: Record<KnowledgeKind, string> = {
   module: '模块职责',
   business: '业务规则',
   architecture: '架构约束',
   style: '编码规范',
+}
+const views: Record<View, string> = {
+  browse: '知识目录',
+  review: '审核工作台',
+  sources: '扫描与导入',
+  write: '维护知识',
+  intake: '资料与批次',
+  map: '关系图',
+}
+function setView(value: string) {
+  if (value in views) tab.value = value as View
+}
+function setKind(value: string) {
+  if (value in kinds) kind.value = value as KnowledgeKind
 }
 const data = ref<Library>({ entries: [], questions: [], decisions: [], conflicts: [] }),
   busy = ref(false),
@@ -33,7 +52,7 @@ const data = ref<Library>({ entries: [], questions: [], decisions: [], conflicts
   filter = ref(''),
   search = ref(''),
   archived = ref(false)
-const tab = ref<'browse' | 'review' | 'write' | 'sources' | 'intake' | 'map'>('browse')
+const tab = ref<View>('browse')
 const blocked = computed(() => new Set(data.value.conflicts.flatMap((c) => [c.first, c.second])))
 const eligible = computed(() => data.value.entries.filter((e) => e.active && !blocked.value.has(e.id)))
 const readable = computed(
@@ -214,6 +233,7 @@ function remove(item: Entry | Question) {
     desc: retire
       ? '保留历史版本，后续分析不再引用，相关预览需重新生成。'
       : '同一快照、位置和问题不再重复提醒。',
+    tone: 'danger',
     confirmText: retire ? '确认停用' : '确认忽略',
     onConfirm: ({ close }) => {
       close()
@@ -228,46 +248,70 @@ function remove(item: Entry | Question) {
 onMounted(() => load())
 </script>
 <template>
-  <div class="stack knowledge">
-    <div v-if="!center" class="row">
-      <h2>项目知识库</h2>
-      <code>{{ commit.slice(0, 10) }}</code
-      ><button class="link end" :disabled="busy" @click="load()">刷新</button>
-    </div>
-    <div v-if="message" role="alert">
-      {{ message }} <button class="link" @click="load()">刷新知识</button>
-    </div>
-    <div class="metrics" v-if="center">
-      <button class="panel" @click="tab = 'browse'">
-        <small>可引用知识</small><strong>{{ eligible.length }}</strong
-        ><small>共 {{ data.entries.length }} 条记录</small>
-      </button>
-      <button class="panel" @click="tab = 'sources'">
-        <small>文件关联覆盖率</small><strong>{{ coverage }}</strong
-        ><small>{{ covered }} / {{ readable.size }} 个可读文件</small>
-      </button>
-      <button class="panel" @click="tab = 'review'">
-        <small>待确认与复核</small><strong>{{ pending.length + reviewList.length }}</strong
-        ><small>我的提问 {{ pending.length }} · 变更 {{ reviewList.length }}</small>
-      </button>
-      <button class="panel" @click="tab = 'review'">
-        <small>待裁决冲突</small
-        ><strong :class="{ warning: data.conflicts.length }">{{ data.conflicts.length }}</strong
-        ><small>{{ blocked.size }} 条规则暂停引用</small>
+  <div class="anx-stack-4 knowledge">
+    <div v-if="!center" class="anx-row-2 anx-wrap">
+      <h2 class="anx-t-h2">项目知识库</h2>
+      <code class="anx-tag">{{ commit.slice(0, 10) }}</code>
+      <button
+        type="button"
+        class="anx-btn anx-btn--quiet anx-btn--sm anx-push"
+        :disabled="busy"
+        @click="load()"
+      >
+        刷新
       </button>
     </div>
-    <small v-else
-      >可引用 {{ eligible.length }} 条 · 关联 {{ covered }} 个文件 · 变更待复核
-      {{ reviewList.length }} 条</small
-    >
-    <div v-if="center" class="row views" role="group" aria-label="知识视图">
-      <button class="secondary" :aria-pressed="tab === 'browse'" @click="tab = 'browse'">知识目录</button>
-      <button class="secondary" :aria-pressed="tab === 'review'" @click="tab = 'review'">审核工作台</button>
-      <button class="secondary" :aria-pressed="tab === 'sources'" @click="tab = 'sources'">扫描与导入</button>
-      <button class="secondary" :aria-pressed="tab === 'write'" @click="tab = 'write'">维护知识</button>
-      <button class="secondary" :aria-pressed="tab === 'intake'" @click="tab = 'intake'">资料与批次</button>
-      <button class="secondary" :aria-pressed="tab === 'map'" @click="tab = 'map'">关系图</button>
+    <div v-if="message" class="anx-alert anx-alert--danger" role="alert">
+      <Icon name="alert-circle" :size="18" />
+      <div class="anx-alert__body anx-row-2 anx-wrap">
+        <p class="anx-alert__text">{{ message }}</p>
+        <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm" @click="load()">
+          刷新知识
+        </button>
+      </div>
     </div>
+    <div class="anx-grid-4" v-if="center">
+      <button type="button" class="anx-stat metric-card" @click="setView('browse')">
+        <span class="anx-stat__label">可引用知识</span>
+        <span class="anx-stat__num">{{ eligible.length }}</span>
+        <span class="anx-stat__delta">共 {{ data.entries.length }} 条记录</span>
+      </button>
+      <button type="button" class="anx-stat metric-card" @click="setView('sources')">
+        <span class="anx-stat__label">文件关联覆盖率</span>
+        <span class="anx-stat__num">{{ coverage }}</span>
+        <span class="anx-stat__delta">{{ covered }} / {{ readable.size }} 个可读文件</span>
+      </button>
+      <button type="button" class="anx-stat metric-card" @click="setView('review')">
+        <span class="anx-stat__label">待确认与复核</span>
+        <span class="anx-stat__num">{{ pending.length + reviewList.length }}</span>
+        <span class="anx-stat__delta">
+          我的提问 {{ pending.length }} · 变更 {{ reviewList.length }}
+        </span>
+      </button>
+      <button type="button" class="anx-stat metric-card" @click="setView('review')">
+        <span class="anx-stat__label">待裁决冲突</span>
+        <span class="anx-stat__num" :class="{ 'metric-warning': data.conflicts.length }">{{
+          data.conflicts.length
+        }}</span>
+        <span class="anx-stat__delta">{{ blocked.size }} 条规则暂停引用</span>
+      </button>
+    </div>
+    <p v-else class="anx-t-muted anx-t-xs">
+      可引用 {{ eligible.length }} 条 · 关联 {{ covered }} 个文件 · 变更待复核 {{ reviewList.length }} 条
+    </p>
+    <TabBar v-if="center" :active="tab" class="views">
+      <button
+        v-for="(label, key) in views"
+        :key="key"
+        type="button"
+        role="tab"
+        class="anx-tab"
+        :aria-selected="tab === key"
+        @click="setView(key)"
+      >
+        {{ label }}
+      </button>
+    </TabBar>
     <Intake
       v-if="center && tab === 'intake'"
       :api="api"
@@ -280,7 +324,7 @@ onMounted(() => load())
       v-if="center && tab === 'map'"
       :data="data"
       :api="api"
-      @review="tab = 'review'"
+      @review="setView('review')"
       @open="(id, n) => emit('open', id, n)"
       @error="emit('error', $event)"
     />
@@ -308,262 +352,338 @@ onMounted(() => load())
       @module="moduleDraft"
       @draft="adopt"
     />
-    <section v-if="reviewList.length && (!center || tab === 'review')" class="panel box stack">
-      <h3>变更待复核 · {{ reviewList.length }}</h3>
-      <small>这些知识已暂停引用。请检查新提交并重新确认。</small>
-      <article v-for="e in reviewList" :key="e.id">
-        <b>{{ kinds[e.kind] }} · {{ e.reason && reasons[e.reason] }}</b>
-        <p>{{ e.body }}</p>
-        <small
-          >来自 {{ e.origin?.commit.slice(0, 10) }} · {{ e.origin?.path ?? '快照级' }} · v{{
-            e.origin?.version
-          }}</small
-        >
-        <div class="row">
-          <button v-if="e.fileId" class="link" @click="emit('open', e.fileId, 1)">查看新文件</button
-          ><button class="secondary" @click="verify(e)">复核规则</button
-          ><button class="link" @click="remove(e)">停用</button>
+    <section v-if="reviewList.length && (!center || tab === 'review')" class="anx-panel">
+      <div class="anx-panel__body anx-stack-4">
+        <div class="anx-stack-2">
+          <h3 class="anx-t-h3">变更待复核 · {{ reviewList.length }}</h3>
+          <p class="anx-t-muted anx-t-sm">这些知识已暂停引用。请检查新提交并重新确认。</p>
         </div>
-      </article>
-    </section>
-    <div :class="{ columns: !center }" v-show="!center || tab === 'review' || tab === 'write'">
-      <section v-show="!center || tab === 'review'" class="panel box stack">
-        <h3>待确认 · {{ pending.length }}</h3>
-        <small>仅显示本人分析中 AI 提出的问题。未确认内容不会作为规则引用。</small>
-        <p v-if="!pending.length">
-          {{ busy ? '正在读取…' : '当前没有待确认问题。完成问题分析后，可在这里补充业务背景。' }}
-        </p>
-        <article v-for="q in pending" :key="q.id">
-          <p>{{ q.question }}</p>
-          <button v-if="q.fileId && q.line" class="link" @click="emit('open', q.fileId, q.line)">
-            报告依据 · {{ q.path }}:{{ q.line }}
-          </button>
-          <div class="row">
-            <button class="secondary" @click="start(undefined, q)">回答并审核</button
-            ><button class="link" :disabled="busy" @click="remove(q)">忽略</button>
+        <article v-for="e in reviewList" :key="e.id" class="anx-stack-2 item">
+          <b class="anx-t-sm">{{ kinds[e.kind] }} · {{ e.reason && reasons[e.reason] }}</b>
+          <p class="anx-t-sm pre-text">{{ e.body }}</p>
+          <small class="anx-t-xs anx-t-muted">
+            来自 {{ e.origin?.commit.slice(0, 10) }} · {{ e.origin?.path ?? '快照级' }} · v{{
+              e.origin?.version
+            }}
+          </small>
+          <div class="anx-row-2 anx-wrap">
+            <button
+              v-if="e.fileId"
+              type="button"
+              class="anx-btn anx-btn--quiet anx-btn--sm"
+              @click="emit('open', e.fileId, 1)"
+            >
+              查看新文件
+            </button>
+            <button type="button" class="anx-btn anx-btn--ghost anx-btn--sm" @click="verify(e)">
+              复核规则
+            </button>
+            <button
+              type="button"
+              class="anx-btn anx-btn--danger-quiet anx-btn--sm"
+              @click="remove(e)"
+            >
+              停用
+            </button>
           </div>
         </article>
-        <details v-if="data.questions.length > pending.length">
-          <summary>已处理 · {{ data.questions.length - pending.length }}</summary>
-          <p v-for="q in data.questions.filter((x) => x.status !== 'pending')" :key="q.id">
-            {{ q.status === 'answered' ? '已确认' : '已忽略' }} · {{ q.question }}
+      </div>
+    </section>
+    <div :class="{ columns: !center }" v-show="!center || tab === 'review' || tab === 'write'">
+      <section v-show="!center || tab === 'review'" class="anx-panel">
+        <div class="anx-panel__body anx-stack-4">
+          <div class="anx-stack-2">
+            <h3 class="anx-t-h3">待确认 · {{ pending.length }}</h3>
+            <p class="anx-t-muted anx-t-sm">
+              仅显示本人分析中 AI 提出的问题。未确认内容不会作为规则引用。
+            </p>
+          </div>
+          <p v-if="!pending.length" class="anx-t-muted anx-t-sm">
+            {{ busy ? '正在读取…' : '当前没有待确认问题。完成问题分析后，可在这里补充业务背景。' }}
           </p>
-        </details>
-      </section>
-      <form v-show="!center || tab === 'write'" class="panel box stack" @submit.prevent="submit">
-        <h3>
-          {{
-            review
-              ? '复核规则'
-              : imported
-                ? '审核导入草稿'
-                : editing
-                  ? '修订知识 · v' + editing.version
-                  : answer
-                    ? '确认回答'
-                    : '新增知识'
-          }}
-        </h3>
-        <p v-if="answer">{{ answer.question }}</p>
-        <button
-          class="link"
-          v-if="names && !editing && !answer && !review && !imported"
-          type="button"
-          @click="draft"
-        >
-          从当前文件的定义起草模块职责
-        </button>
-        <div class="row" role="group" aria-label="知识类型">
-          <button
-            v-for="(label, key) in kinds"
-            :key="key"
-            type="button"
-            class="secondary"
-            :aria-pressed="kind === key"
-            :disabled="!!editing || !!review"
-            @click="kind = key"
-          >
-            {{ label }}
-          </button>
+          <article v-for="q in pending" :key="q.id" class="anx-stack-2 item">
+            <p class="anx-t-sm pre-text">{{ q.question }}</p>
+            <div v-if="q.fileId && q.line">
+              <button
+                type="button"
+                class="anx-btn anx-btn--quiet anx-btn--sm"
+                @click="emit('open', q.fileId, q.line)"
+              >
+                报告依据 · {{ q.path }}:{{ q.line }}
+              </button>
+            </div>
+            <div class="anx-row-2 anx-wrap">
+              <button type="button" class="anx-btn anx-btn--ghost anx-btn--sm" @click="start(undefined, q)">
+                回答并审核
+              </button>
+              <button
+                type="button"
+                class="anx-btn anx-btn--danger-quiet anx-btn--sm"
+                :disabled="busy"
+                @click="remove(q)"
+              >
+                忽略
+              </button>
+            </div>
+          </article>
+          <details v-if="data.questions.length > pending.length" class="disclosure">
+            <summary>已处理 · {{ data.questions.length - pending.length }}</summary>
+            <div class="anx-stack-2 disclosure-body">
+              <p
+                v-for="q in data.questions.filter((x) => x.status !== 'pending')"
+                :key="q.id"
+                class="anx-t-sm pre-text"
+              >
+                {{ q.status === 'answered' ? '已确认' : '已忽略' }} · {{ q.question }}
+              </p>
+            </div>
+          </details>
         </div>
-        <label
-          >知识内容<textarea
-            ref="input"
-            v-model="body"
-            class="anx-textarea"
-            rows="4"
-            required
-            maxlength="300"
-            placeholder="请写清适用条件、预期行为与例外，核对后再确认。"
-          ></textarea>
-        </label>
-        <p v-if="review">
-          检查实际依据。无绑定时将作为快照级规则保存。<button
-            class="link"
-            v-if="file?.content"
-            type="button"
-            @click="rebind"
-          >
-            改绑阅读器中的 {{ file.path }}:{{ line }}
-          </button>
-        </p>
-        <small v-if="material">资料 · {{ material.name }} · 第 {{ material.line }} 行</small>
-        <label v-if="anchor?.fileId"
-          ><input type="checkbox" v-model="bind" :disabled="!!editing || !!review" /> 关联
-          {{ anchor.path }}:{{ anchor.line }}</label
-        >
-        <small
-          >后续版本将核对来源。确认后本项目管理员和所有者可见，可能随分析发送给模型。请勿填写凭证或敏感信息。</small
-        >
-        <div class="row">
-          <button class="anx-btn primary" :disabled="busy || body.trim().length < 4">
-            {{ review ? '确认继续适用' : editing ? '确认修订' : '确认入库' }}</button
-          ><button type="button" class="link" @click="start()">清空</button>
+      </section>
+      <form v-show="!center || tab === 'write'" class="anx-panel" @submit.prevent="submit">
+        <div class="anx-panel__body anx-stack-4">
+          <h3 class="anx-t-h3">
+            {{
+              review
+                ? '复核规则'
+                : imported
+                  ? '审核导入草稿'
+                  : editing
+                    ? '修订知识 · v' + editing.version
+                    : answer
+                      ? '确认回答'
+                      : '新增知识'
+            }}
+          </h3>
+          <p v-if="answer" class="anx-t-muted anx-t-sm pre-text">{{ answer.question }}</p>
+          <div v-if="names && !editing && !answer && !review && !imported">
+            <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm" @click="draft">
+              <Icon name="zap" :size="14" /> 从当前文件的定义起草模块职责
+            </button>
+          </div>
+          <div class="anx-row-2 anx-wrap" role="group" aria-label="知识类型">
+            <button
+              v-for="(label, key) in kinds"
+              :key="key"
+              type="button"
+              class="anx-btn anx-btn--sm"
+              :class="kind === key ? 'anx-btn--primary' : 'anx-btn--ghost'"
+              :aria-pressed="kind === key"
+              :disabled="!!editing || !!review"
+              @click="setKind(key)"
+            >
+              {{ label }}
+            </button>
+          </div>
+          <div class="anx-field">
+            <label class="anx-field__label" for="knowledge-body">知识内容</label>
+            <textarea
+              id="knowledge-body"
+              ref="input"
+              v-model="body"
+              class="anx-textarea"
+              rows="4"
+              required
+              maxlength="300"
+              placeholder="请写清适用条件、预期行为与例外，核对后再确认。"
+            ></textarea>
+          </div>
+          <div v-if="review" class="anx-row-2 anx-wrap">
+            <p class="anx-t-muted anx-t-sm">检查实际依据。无绑定时将作为快照级规则保存。</p>
+            <button
+              v-if="file?.content"
+              type="button"
+              class="anx-btn anx-btn--quiet anx-btn--sm"
+              @click="rebind"
+            >
+              改绑阅读器中的 {{ file.path }}:{{ line }}
+            </button>
+          </div>
+          <p v-if="material" class="anx-t-muted anx-t-xs">
+            资料 · {{ material.name }} · 第 {{ material.line }} 行
+          </p>
+          <label v-if="anchor?.fileId" class="anx-checkline">
+            <input type="checkbox" v-model="bind" :disabled="!!editing || !!review" />
+            <span class="anx-checkline__text">关联 {{ anchor.path }}:{{ anchor.line }}</span>
+          </label>
+          <p class="anx-t-muted anx-t-xs">
+            后续版本将核对来源。确认后本项目管理员和所有者可见，可能随分析发送给模型。请勿填写凭证或敏感信息。
+          </p>
+          <div class="anx-row-2 anx-wrap">
+            <button
+              type="submit"
+              class="anx-btn anx-btn--primary"
+              :disabled="busy || body.trim().length < 4"
+            >
+              <span v-if="busy" class="anx-btn__spinner" aria-hidden="true"></span>
+              {{ review ? '确认继续适用' : editing ? '确认修订' : '确认入库' }}
+            </button>
+            <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm" @click="start()">
+              清空
+            </button>
+          </div>
         </div>
       </form>
     </div>
-    <section v-if="!center || tab === 'browse'" class="panel box stack">
-      <div class="row">
-        <h3>{{ archived ? '已停用' : '已确认' }} · {{ entries.length }}</h3>
-        <button class="link end" @click="archived = !archived">
-          {{ archived ? '返回已确认' : '查看已停用' }}
-        </button>
-      </div>
-      <div class="row">
-        <input
-          class="anx-input"
-          v-model="search"
-          placeholder="在下方列表中筛选正文或路径"
-          aria-label="搜索知识"
-        />
-        <div class="row" role="group" aria-label="筛选类型">
-          <button class="secondary" :aria-pressed="!filter" @click="filter = ''">全部类型</button
-          ><button
-            v-for="(label, key) in kinds"
-            :key="key"
-            class="secondary"
-            :aria-pressed="filter === key"
-            @click="filter = key"
+    <section v-if="!center || tab === 'browse'" class="anx-panel">
+      <div class="anx-panel__body anx-stack-4">
+        <div class="anx-row-2 anx-wrap">
+          <h3 class="anx-t-h3">{{ archived ? '已停用' : '已确认' }} · {{ entries.length }}</h3>
+          <button
+            type="button"
+            class="anx-btn anx-btn--quiet anx-btn--sm anx-push"
+            @click="archived = !archived"
           >
-            {{ label }}
+            {{ archived ? '返回已确认' : '查看已停用' }}
           </button>
         </div>
+        <div class="anx-stack-3">
+          <input
+            class="anx-input"
+            v-model="search"
+            placeholder="在下方列表中筛选正文或路径"
+            aria-label="搜索知识"
+          />
+          <div class="anx-row-2 anx-wrap" role="group" aria-label="筛选类型">
+            <button
+              type="button"
+              class="anx-btn anx-btn--sm"
+              :class="!filter ? 'anx-btn--primary' : 'anx-btn--ghost'"
+              :aria-pressed="!filter"
+              @click="filter = ''"
+            >
+              全部类型
+            </button>
+            <button
+              v-for="(label, key) in kinds"
+              :key="key"
+              type="button"
+              class="anx-btn anx-btn--sm"
+              :class="filter === key ? 'anx-btn--primary' : 'anx-btn--ghost'"
+              :aria-pressed="filter === key"
+              @click="filter = key"
+            >
+              {{ label }}
+            </button>
+          </div>
+        </div>
+        <EmptyState
+          v-if="!entries.length && !busy"
+          title="暂无知识"
+          text="当前范围暂无知识。"
+        />
+        <article v-for="e in entries" :key="e.id" class="anx-stack-2 item">
+          <div class="anx-row-2 anx-wrap">
+            <b class="anx-t-sm">{{ kinds[e.kind] }} · v{{ e.version }}</b>
+            <small class="anx-t-xs anx-t-muted">{{ new Date(e.updatedAt).toLocaleString() }}</small>
+            <button
+              v-if="e.fileId && e.line"
+              type="button"
+              class="anx-btn anx-btn--quiet anx-btn--sm"
+              @click="emit('open', e.fileId, e.line)"
+            >
+              {{ e.path }}:{{ e.line }}
+            </button>
+          </div>
+          <div v-if="e.materialId">
+            <button
+              type="button"
+              class="anx-btn anx-btn--quiet anx-btn--sm"
+              @click="readSource(e.materialId)"
+            >
+              {{ e.path }} · 第 {{ e.line }} 行
+            </button>
+          </div>
+          <details v-if="original && original.id === e.materialId" open class="disclosure">
+            <summary>资料正文 · {{ original.digest.slice(0, 12) }}</summary>
+            <p class="anx-t-sm pre-text disclosure-body">{{ original.content }}</p>
+          </details>
+          <p class="anx-t-sm pre-text">{{ e.body }}</p>
+          <div v-if="blocked.has(e.id)">
+            <Badge text="待裁决 · 暂停引用" tone="warn" />
+          </div>
+          <small v-if="e.origin" class="anx-t-xs anx-t-muted">
+            继承自 {{ e.origin.commit.slice(0, 10) }} · v{{ e.origin.version }} ·
+            {{ e.origin.path ?? '快照级' }}
+          </small>
+          <details v-if="e.history.length" class="disclosure">
+            <summary>历史版本</summary>
+            <div class="anx-stack-2 disclosure-body">
+              <p v-for="h in e.history" :key="h.version" class="anx-t-sm pre-text">
+                v{{ h.version }} · {{ h.body }}
+              </p>
+            </div>
+          </details>
+          <div v-if="e.active && !blocked.has(e.id)" class="anx-row-2 anx-wrap">
+            <button type="button" class="anx-btn anx-btn--ghost anx-btn--sm" @click="start(e)">
+              修订
+            </button>
+            <button
+              type="button"
+              class="anx-btn anx-btn--danger-quiet anx-btn--sm"
+              :disabled="busy"
+              @click="remove(e)"
+            >
+              停用
+            </button>
+          </div>
+        </article>
       </div>
-      <p v-if="!entries.length && !busy">当前范围暂无知识。</p>
-      <article v-for="e in entries" :key="e.id">
-        <div class="row">
-          <b>{{ kinds[e.kind] }} · v{{ e.version }}</b
-          ><small>{{ new Date(e.updatedAt).toLocaleString() }}</small
-          ><button v-if="e.fileId && e.line" class="link" @click="emit('open', e.fileId, e.line)">
-            {{ e.path }}:{{ e.line }}
-          </button>
-        </div>
-        <button class="link" v-if="e.materialId" @click="readSource(e.materialId)">
-          {{ e.path }} · 第 {{ e.line }} 行
-        </button>
-        <details v-if="original && original.id === e.materialId" open>
-          <summary>资料正文 · {{ original.digest.slice(0, 12) }}</summary>
-          <p>{{ original.content }}</p>
-        </details>
-        <p>{{ e.body }}</p>
-        <small class="warning" v-if="blocked.has(e.id)">待裁决 · 暂停引用</small>
-        <small v-if="e.origin"
-          >继承自 {{ e.origin.commit.slice(0, 10) }} · v{{ e.origin.version }} ·
-          {{ e.origin.path ?? '快照级' }}</small
-        >
-        <details v-if="e.history.length">
-          <summary>历史版本</summary>
-          <p v-for="h in e.history" :key="h.version">v{{ h.version }} · {{ h.body }}</p>
-        </details>
-        <div v-if="e.active && !blocked.has(e.id)" class="row">
-          <button class="link" @click="start(e)">修订</button
-          ><button class="link" :disabled="busy" @click="remove(e)">停用</button>
-        </div>
-      </article>
     </section>
   </div>
 </template>
 <style scoped>
-.metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-.metrics button.panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 16px;
-  text-align: left;
-  cursor: pointer;
-  color: inherit;
-}
-.metrics strong {
-  display: block;
-  font-size: 26px;
-  line-height: 1.55;
-  font-weight: 650;
-}
-.metrics button:hover,
-.views button[aria-pressed='true'] {
-  border-color: var(--purple-text);
-  color: var(--purple-text);
-}
-@media (max-width: 530px) {
-  .views {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.warning {
-  color: var(--warn-ink);
-}
-@media (max-width: 880px) {
-  .metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .metrics button.panel {
-    padding: 10px;
-  }
-}
-
 .knowledge {
   overflow-wrap: anywhere;
+}
+.metric-card {
+  width: 100%;
+  display: block;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--t) var(--ease),
+    background-color var(--t) var(--ease);
+}
+.metric-card:hover {
+  border-color: var(--hairline-hover);
+  background: var(--paper);
+}
+.metric-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.metric-card .anx-stat__label,
+.metric-card .anx-stat__num,
+.metric-card .anx-stat__delta {
+  display: block;
+}
+.metric-warning {
+  color: var(--warn-ink);
 }
 .columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 20px;
   align-items: start;
 }
-article {
+.item {
   border-top: 1px solid var(--border);
-  padding-top: 12px;
+  padding-top: 14px;
 }
-.row {
-  flex-wrap: wrap;
-}
-p {
+.pre-text {
   white-space: pre-wrap;
-  margin: 8px 0;
+  overflow-wrap: anywhere;
 }
-summary,
-b {
-  color: var(--purple-text);
-}
-summary {
+.disclosure > summary {
   cursor: pointer;
-}
-input,
-button {
-  max-width: 100%;
-}
-button[aria-pressed='true'] {
-  color: var(--purple-text);
-  border-color: currentColor;
+  font-size: 14px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
-[role='alert'] {
-  color: var(--danger);
+.disclosure-body {
+  margin-top: 10px;
 }
 @media (max-width: 820px) {
   .columns {

@@ -2,6 +2,13 @@
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import type { Catalog, GithubDashboard, GithubIssue } from '@merowl/contracts'
 import { request, RequestError } from './session'
+import Icon from './design/vue/ui/Icon.vue'
+import TabBar from './design/vue/ui/TabBar.vue'
+import SegmentedControl from './design/vue/ui/SegmentedControl.vue'
+import PanelBlock from './design/vue/ui/PanelBlock.vue'
+import Badge from './design/vue/ui/Badge.vue'
+import AlertBox from './design/vue/ui/AlertBox.vue'
+import EmptyState from './design/vue/ui/EmptyState.vue'
 const props = defineProps<{ space: string }>()
 const emit = defineEmits<{ error: [e: unknown]; bots: []; repos: [] }>()
 const base = 'workspaces/' + props.space
@@ -18,6 +25,15 @@ const issues = ref<GithubIssue[]>([]),
   filter = ref(''),
   state = ref('all'),
   view = ref<'issues' | 'jobs' | 'setup'>('issues')
+const views = { issues: '仓库与 Issue', jobs: '同步监控', setup: 'App 配置引导' }
+const stateOptions = [
+  { value: 'all', label: '全部' },
+  { value: 'open', label: '打开' },
+  { value: 'closed', label: '已关闭' },
+]
+function setView(value: string) {
+  if (value === 'issues' || value === 'jobs' || value === 'setup') view.value = value
+}
 const selected = computed(() => dashboard.value?.targets.find((r) => r.remoteId === target.value))
 const repo = computed(() => catalog.value?.items.find((r) => r.github?.remoteId === target.value))
 const grant = computed(() =>
@@ -42,6 +58,15 @@ const states: Record<string, string> = {
   done: '成功',
   failed: '失败',
   cancelled: '已取消',
+}
+const jobTones: Record<string, string> = {
+  pending: 'warn',
+  queued: 'warn',
+  running: 'warn',
+  succeeded: 'ok',
+  done: 'ok',
+  failed: 'danger',
+  cancelled: 'neutral',
 }
 const reasons: Record<string, string> = {
   SYNC_IN_PROGRESS: '已存在同步任务',
@@ -150,220 +175,330 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <div class="stack gh">
-    <div class="row">
-      <button
-        v-for="(title, k) in { issues: '仓库与 Issue', jobs: '同步监控', setup: 'App 配置引导' }"
-        :key="k"
-        class="secondary"
-        :aria-pressed="view === k"
-        @click="view = k"
-      >
-        {{ title }}</button
-      ><button class="link end" @click="load">刷新状态</button>
+  <div class="anx-stack-4 gh">
+    <div class="tabs-row">
+      <TabBar :active="view" class="gh-tabs">
+        <button
+          v-for="(title, k) in views"
+          :key="k"
+          type="button"
+          role="tab"
+          class="anx-tab"
+          :aria-selected="view === k"
+          @click="setView(k)"
+        >
+          {{ title }}
+        </button>
+      </TabBar>
+      <button type="button" class="anx-btn anx-btn--ghost anx-btn--sm" @click="load">
+        <Icon name="refresh" />刷新状态
+      </button>
     </div>
-    <p role="alert" v-if="notice">{{ notice }}</p>
-    <p v-if="loading">正在读取授权范围…</p>
+
+    <AlertBox v-if="notice" tone="danger" :text="notice" />
+    <p v-if="loading" role="status" class="anx-t-muted">正在读取授权范围…</p>
+
     <template v-if="dashboard && catalog">
-      <section v-if="view === 'setup'" class="panel box stack">
-        <h2>创建与配置 GitHub App</h2>
-        <p>
-          1. 在 GitHub 的开发者设置中注册 GitHub App，选择测试仓库所属账号，填写应用名称和可访问的 HTTPS
-          主页。
-        </p>
-        <a href="https://github.com/settings/apps/new" target="_blank" rel="noopener noreferrer"
-          >打开个人账号注册页 ↗</a
-        >
-        <p>2. 复制回调与 Webhook 地址。公开部署请使用 HTTPS，GitHub 无法向本机回环地址投递。</p>
-        <small>用户授权回调</small><code>{{ dashboard.callback }}</code
-        ><small>Webhook · application/json</small
-        ><code>{{ dashboard.callback.replace('/callback', '/webhook') }}</code>
-        <p>
-          3. 设置最小只读权限。试点使用 Metadata、Issues，按需开启 Pull requests，订阅 Issues、Issue
-          comment、Pull request。创建客户端密钥、独立 Webhook 密钥及应用私钥，在服务端配置文件路径。
-        </p>
-        <small
-          >OAuth 配置 · {{ dashboard.app ? '已声明' : '未配置' }}　事件验签 ·
-          {{ dashboard.webhook ? '已声明' : '未配置' }}　Worker 私钥在首次申请时验证</small
-        >
-        <p>
-          4.
-          安装到指定测试仓库。在「机器人管理」绑定同一仓库并完成安装授权。授权后可选择安装令牌同步。所有平台写入均关闭。
-        </p>
-        <a v-if="dashboard.installUrl" :href="dashboard.installUrl" target="_blank" rel="noopener noreferrer"
-          >安装到 GitHub ↗</a
-        >
-        <button class="secondary" @click="emit('bots')">前往机器人授权</button>
-      </section>
+      <PanelBlock v-if="view === 'setup'" title="创建与配置 GitHub App">
+        <div class="anx-stack-4">
+          <p class="anx-t-sm">
+            1. 在 GitHub 的开发者设置中注册 GitHub App，选择测试仓库所属账号，填写应用名称和可访问的 HTTPS
+            主页。
+          </p>
+          <div>
+            <a
+              href="https://github.com/settings/apps/new"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="anx-btn anx-btn--ghost anx-btn--sm"
+              >打开个人账号注册页 <Icon name="external"
+            /></a>
+          </div>
+          <p class="anx-t-sm">
+            2. 复制回调与 Webhook 地址。公开部署请使用 HTTPS，GitHub 无法向本机回环地址投递。
+          </p>
+          <div class="anx-stack-3">
+            <div class="anx-stack-2">
+              <span class="anx-field__label">用户授权回调</span>
+              <code class="anx-code anx-code--wrap">{{ dashboard.callback }}</code>
+            </div>
+            <div class="anx-stack-2">
+              <span class="anx-field__label">Webhook · application/json</span>
+              <code class="anx-code anx-code--wrap">{{ dashboard.callback.replace('/callback', '/webhook') }}</code>
+            </div>
+          </div>
+          <p class="anx-t-sm">
+            3. 设置最小只读权限。试点使用 Metadata、Issues，按需开启 Pull requests，订阅 Issues、Issue
+            comment、Pull request。创建客户端密钥、独立 Webhook 密钥及应用私钥，在服务端配置文件路径。
+          </p>
+          <p class="anx-t-xs anx-t-muted">
+            OAuth 配置 · {{ dashboard.app ? '已声明' : '未配置' }}　事件验签 ·
+            {{ dashboard.webhook ? '已声明' : '未配置' }}　Worker 私钥在首次申请时验证
+          </p>
+          <p class="anx-t-sm">
+            4. 安装到指定测试仓库。在「机器人管理」绑定同一仓库并完成安装授权。授权后可选择安装令牌同步。所有平台写入均关闭。
+          </p>
+          <div class="anx-row-2 anx-wrap">
+            <a
+              v-if="dashboard.installUrl"
+              :href="dashboard.installUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="anx-btn anx-btn--ghost anx-btn--sm"
+              >安装到 GitHub <Icon name="external"
+            /></a>
+            <button type="button" class="anx-btn anx-btn--ghost anx-btn--sm" @click="emit('bots')">
+              <Icon name="terminal" />前往机器人授权
+            </button>
+          </div>
+        </div>
+      </PanelBlock>
+
       <template v-else>
-        <div v-if="dashboard.targets.length" class="row">
+        <div v-if="dashboard.targets.length" class="anx-row-2 anx-wrap">
           <button
             v-for="r in dashboard.targets"
             :key="r.remoteId"
-            class="secondary"
+            type="button"
+            class="anx-btn anx-btn--sm choice-btn"
+            :class="target === r.remoteId ? 'anx-btn--primary' : 'anx-btn--ghost'"
             :aria-pressed="target === r.remoteId"
             @click="choose(r.remoteId)"
           >
             {{ r.fullName }}
           </button>
         </div>
-        <div v-else class="panel box stack">
-          <b>尚未允许 GitHub 仓库</b>
-          <p>请部署者在 API 和 Worker 配置 MEROWL_GITHUB_REPOSITORIES，绑定本空间与公开仓库的数字 ID。</p>
-          <code>{{ space }}</code>
-        </div>
-        <section v-if="selected" class="panel box stack">
-          <div class="row">
-            <h2>{{ selected.fullName }}</h2>
-            <span class="badge">公开 · 只读</span><small class="end">ID {{ selected.remoteId }}</small>
-          </div>
-          <small
-            >安装授权 ·
-            {{ grant ? '已核验 ' + grant.installation : '未关联' }}　公开代码可通过安装授权建立索引，未配置
-            App 也可手动试点。</small
+        <div v-else class="anx-panel">
+          <EmptyState
+            icon="globe"
+            title="尚未允许 GitHub 仓库"
+            text="请部署者在 API 和 Worker 配置 MEROWL_GITHUB_REPOSITORIES，绑定本空间与公开仓库的数字 ID。"
           >
-          <template v-if="!repo">
-            <div class="row">
-              <button
-                v-for="p in catalog.projects"
-                :key="p.id"
-                class="secondary"
-                :aria-pressed="project === p.id"
-                @click="project = p.id"
-              >
-                {{ p.name }}
-              </button>
-            </div>
-            <button v-if="!catalog.projects.length" class="link" @click="emit('repos')">请先创建项目</button>
-            <label>目标分支<input v-model.trim="branch" class="anx-input" /></label>
-            <button
-              class="anx-btn primary"
-              :disabled="!project || busy || !branch"
-              @click="send(base + '/github/connect', { projectId: project, remoteId: target, ref: branch })"
-            >
-              接入并读取文件清单
-            </button>
+            <template #actions>
+              <span class="anx-tag">{{ space }}</span>
+            </template>
+          </EmptyState>
+        </div>
+
+        <PanelBlock
+          v-if="selected"
+          :title="selected.fullName"
+        >
+          <template #actions>
+            <Badge text="公开 · 只读" tone="neutral" />
+            <span class="anx-t-xs anx-t-muted">ID {{ selected.remoteId }}</span>
           </template>
-          <template v-else>
-            <div class="row">
-              <b>{{ repo.ref }} · {{ states[repo.jobStatus] }} · {{ repo.count }} 个文件</b
-              ><a :href="'https://github.com/' + selected.fullName" target="_blank" rel="noopener noreferrer"
-                >在 GitHub 打开 ↗</a
-              >
-            </div>
-            <code v-if="repo.commit">{{ repo.commit }}</code>
-            <p v-if="repo.failure" role="alert">
-              {{ reasons[repo.failure] ?? repo.failure }}。首次接入失败可在项目仓库解绑后重试。
+          <div class="anx-stack-4">
+            <p class="anx-t-muted anx-t-sm">
+              安装授权 ·
+              {{ grant ? '已核验 ' + grant.installation : '未关联' }}　公开代码可通过安装授权建立索引，未配置
+              App 也可手动试点。
             </p>
-            <div class="row">
-              <button class="secondary" @click="emit('repos')">进入项目仓库</button>
-              <button
-                class="anx-btn primary"
-                :disabled="busy || running || repo.status !== 'active'"
-                @click="send(remotePath(repo.id) + '/sync', { access: 'public' })"
-              >
-                同步公开 Issue
-              </button>
-              <button
-                class="secondary"
-                :disabled="busy || running || !grant"
-                @click="send(remotePath(repo.id) + '/sync', { access: 'installation' })"
-              >
-                使用安装令牌同步
-              </button>
-            </div>
-            <details v-if="grant && repo.status === 'active'">
-              <summary>完整源码同步</summary>
-              <p>
-                从 GitHub 读取 {{ repo.ref }} 的公开代码，核验元数据和 Git 对象后保存可读文本。最多 24
-                MiB，单文件 256 KiB。不会调用模型或写回平台。
+            <template v-if="!repo">
+              <div class="anx-stack-2">
+                <span class="anx-field__label">目标项目</span>
+                <div class="anx-row-2 anx-wrap" v-if="catalog.projects.length">
+                  <button
+                    v-for="p in catalog.projects"
+                    :key="p.id"
+                    type="button"
+                    class="anx-btn anx-btn--sm choice-btn"
+                    :class="project === p.id ? 'anx-btn--primary' : 'anx-btn--ghost'"
+                    :aria-pressed="project === p.id"
+                    @click="project = p.id"
+                  >
+                    {{ p.name }}
+                  </button>
+                </div>
+                <div v-else>
+                  <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm" @click="emit('repos')">
+                    请先创建项目
+                  </button>
+                </div>
+              </div>
+              <div class="anx-field">
+                <label class="anx-field__label" for="gh-branch">目标分支</label>
+                <input id="gh-branch" v-model.trim="branch" class="anx-input" />
+              </div>
+              <div class="anx-form-actions">
+                <button
+                  type="button"
+                  class="anx-btn anx-btn--primary"
+                  :disabled="!project || busy || !branch"
+                  @click="send(base + '/github/connect', { projectId: project, remoteId: target, ref: branch })"
+                >
+                  接入并读取文件清单
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <div class="anx-row-2 anx-wrap">
+                <strong>{{ repo.ref }} · {{ states[repo.jobStatus] }} · {{ repo.count }} 个文件</strong>
+                <a
+                  :href="'https://github.com/' + selected.fullName"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="anx-btn anx-btn--quiet anx-btn--sm"
+                  >在 GitHub 打开 <Icon name="external"
+                /></a>
+              </div>
+              <span v-if="repo.commit" class="anx-tag endpoint-tag">{{ repo.commit }}</span>
+              <AlertBox
+                v-if="repo.failure"
+                tone="danger"
+                :text="(reasons[repo.failure] ?? repo.failure) + '。首次接入失败可在项目仓库解绑后重试。'"
+              />
+              <div class="anx-row-2 anx-wrap">
+                <button type="button" class="anx-btn anx-btn--ghost" @click="emit('repos')">
+                  进入项目仓库
+                </button>
+                <button
+                  type="button"
+                  class="anx-btn anx-btn--primary"
+                  :disabled="busy || running || repo.status !== 'active'"
+                  @click="send(remotePath(repo.id) + '/sync', { access: 'public' })"
+                >
+                  同步公开 Issue
+                </button>
+                <button
+                  type="button"
+                  class="anx-btn anx-btn--ghost"
+                  :disabled="busy || running || !grant"
+                  @click="send(remotePath(repo.id) + '/sync', { access: 'installation' })"
+                >
+                  使用安装令牌同步
+                </button>
+              </div>
+              <details v-if="grant && repo.status === 'active'" class="disclosure">
+                <summary>完整源码同步</summary>
+                <div class="anx-stack-3 disclosure-body">
+                  <p class="anx-t-muted anx-t-sm">
+                    从 GitHub 读取 {{ repo.ref }} 的公开代码，核验元数据和 Git 对象后保存可读文本。最多 24
+                    MiB，单文件 256 KiB。不会调用模型或写回平台。
+                  </p>
+                  <div>
+                    <button
+                      type="button"
+                      class="anx-btn anx-btn--ghost anx-btn--sm"
+                      :disabled="busy || ['running', 'queued'].includes(repo.jobStatus)"
+                      @click="
+                        send(base + '/repositories/' + repo.id + '/indexes', {
+                          ref: repo.ref,
+                          includeSource: true,
+                          installation: true,
+                        })
+                      "
+                    >
+                      确认使用安装令牌建立索引
+                    </button>
+                  </div>
+                </div>
+              </details>
+              <p class="anx-t-xs anx-t-muted">
+                在「项目仓库 → 查看代码」阅读源码或使用公开 API 增量更新。
               </p>
-              <button
-                class="secondary"
-                :disabled="busy || ['running', 'queued'].includes(repo.jobStatus)"
-                @click="
-                  send(base + '/repositories/' + repo.id + '/indexes', {
-                    ref: repo.ref,
-                    includeSource: true,
-                    installation: true,
-                  })
-                "
-              >
-                确认使用安装令牌建立索引
-              </button>
-            </details>
-            <small>在「项目仓库 → 查看代码」阅读源码或使用公开 API 增量更新。</small>
-          </template>
-        </section>
-        <section class="panel box stack" v-if="view === 'jobs'">
-          <h2>同步监控</h2>
-          <small>显示空间最近 80 次任务中属于当前仓库的事件和 Issue 同步。</small>
-          <p v-if="!jobs.length">暂无任务</p>
-          <article v-for="j in jobs" :key="j.id">
-            <div class="row">
-              <b>{{ j.event ?? 'Issue 同步' }} · {{ states[j.status] }}</b
-              ><small class="end">{{ new Date(j.createdAt).toLocaleString() }}</small>
+            </template>
+          </div>
+        </PanelBlock>
+
+        <PanelBlock
+          v-if="view === 'jobs'"
+          title="同步监控"
+          subtitle="显示空间最近 80 次任务中属于当前仓库的事件和 Issue 同步。"
+        >
+          <div class="anx-stack-4">
+            <p v-if="!jobs.length" class="anx-t-muted">暂无任务</p>
+            <article v-for="j in jobs" :key="j.id" class="anx-stack-2 item">
+              <div class="anx-row-2 anx-wrap">
+                <b>{{ j.event ?? 'Issue 同步' }}</b>
+                <Badge :text="states[j.status] || j.status" :tone="jobTones[j.status] || 'neutral'" />
+                <span class="anx-t-xs anx-t-muted anx-push">{{ new Date(j.createdAt).toLocaleString() }}</span>
+              </div>
+              <p class="anx-t-sm">
+                {{ j.installation ? 'App 关联' : '公开访问' }} · 尝试 {{ j.attempts }} 次 ·
+                {{ j.kind === 'issues' ? '同步条数' : '命中' }} {{ j.count ?? '—' }}
+              </p>
+              <p v-if="j.remaining !== null" class="anx-t-xs anx-t-muted">
+                API 剩余额度 {{ j.remaining }}
+                {{ j.expires ? '· 令牌到期 ' + new Date(j.expires).toLocaleString() : '' }}
+              </p>
+              <AlertBox v-if="j.failure" tone="danger" :text="reasons[j.failure] ?? j.failure" />
+            </article>
+          </div>
+        </PanelBlock>
+
+        <PanelBlock v-else-if="repo" :title="'Issue · ' + results.length">
+          <div class="anx-stack-4">
+            <div class="anx-row-2 anx-wrap">
+              <p v-if="running" role="status" class="anx-t-sm">同步进行中…</p>
+              <span class="anx-t-xs anx-t-muted anx-push">{{
+                lastSuccess?.finishedAt
+                  ? '上次成功 ' + new Date(lastSuccess.finishedAt).toLocaleString()
+                  : '尚未同步'
+              }}</span>
             </div>
-            <p>
-              {{ j.installation ? 'App 关联' : '公开访问' }} · 尝试 {{ j.attempts }} 次 ·
-              {{ j.kind === 'issues' ? '同步条数' : '命中' }} {{ j.count ?? '—' }}
+            <AlertBox v-if="last?.failure" tone="danger" :text="reasons[last.failure] ?? last.failure" />
+            <div class="anx-row-3 anx-wrap">
+              <input
+                v-model="filter"
+                class="anx-input search-input"
+                aria-label="搜索 Issue"
+                placeholder="编号、标题、作者或标签"
+              />
+              <SegmentedControl :model-value="state" :options="stateOptions" @update:model-value="state = $event" />
+            </div>
+            <p v-if="!results.length" class="anx-t-muted">
+              {{ lastSuccess ? '当前没有匹配的 Issue。PR 已排除。' : '同步后在这里查看打开和已关闭的 Issue。' }}
             </p>
-            <small v-if="j.remaining !== null"
-              >API 剩余额度 {{ j.remaining }}
-              {{ j.expires ? '· 令牌到期 ' + new Date(j.expires).toLocaleString() : '' }}</small
-            >
-            <p v-if="j.failure" role="alert">{{ reasons[j.failure] ?? j.failure }}</p>
-          </article>
-        </section>
-        <section class="panel box stack" v-else-if="repo">
-          <div class="row">
-            <h2>Issue · {{ results.length }}</h2>
-            <small class="end">{{
-              lastSuccess?.finishedAt
-                ? '上次成功 ' + new Date(lastSuccess.finishedAt).toLocaleString()
-                : '尚未同步'
-            }}</small>
+            <div v-else class="anx-stack-2">
+              <button
+                v-for="item in results"
+                :key="item.number"
+                type="button"
+                class="issue-item"
+                @click="show(item)"
+              >
+                <span class="issue-main"
+                  ><b>#{{ item.number }} · {{ item.title }}</b
+                  ><small class="anx-t-xs anx-t-muted"
+                    >{{ item.author }} · {{ item.labels.join(' / ') }}</small
+                  ></span
+                >
+                <span class="anx-badge" :class="item.state === 'open' ? 'anx-badge--ok' : 'anx-badge--neutral'">{{
+                  item.state === 'open' ? '打开' : '已关闭'
+                }}</span>
+              </button>
+            </div>
+            <article v-if="detail && selected" class="anx-stack-3 detail-item">
+              <div>
+                <button
+                  type="button"
+                  class="anx-btn anx-btn--quiet anx-btn--sm"
+                  @click="detail = undefined"
+                >
+                  关闭详情
+                </button>
+              </div>
+              <div class="anx-stack-2">
+                <h3 class="anx-t-h3">#{{ detail.number }} {{ detail.title }}</h3>
+                <p class="anx-t-xs anx-t-muted">
+                  {{ detail.author }} · {{ new Date(detail.updatedAt).toLocaleString() }} ·
+                  {{ detail.labels.join(' / ') }}
+                </p>
+              </div>
+              <pre class="anx-code anx-code--wrap detail-body">{{ detail.body || '无正文' }}</pre>
+              <div>
+                <a
+                  :href="'https://github.com/' + selected.fullName + '/issues/' + detail.number"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="anx-btn anx-btn--ghost anx-btn--sm"
+                  >查看原始 Issue <Icon name="external"
+                /></a>
+              </div>
+            </article>
           </div>
-          <p v-if="running">同步进行中…</p>
-          <p role="alert" v-if="last?.failure">{{ reasons[last.failure] ?? last.failure }}</p>
-          <div class="row">
-            <input
-              v-model="filter"
-              class="anx-input"
-              aria-label="搜索 Issue"
-              placeholder="编号、标题、作者或标签"
-            /><button
-              v-for="(title, k) in { all: '全部', open: '打开', closed: '已关闭' }"
-              class="secondary"
-              :key="k"
-              :aria-pressed="state === k"
-              @click="state = k"
-            >
-              {{ title }}
-            </button>
-          </div>
-          <p v-if="!results.length">
-            {{ lastSuccess ? '当前没有匹配的 Issue。PR 已排除。' : '同步后在这里查看打开和已关闭的 Issue。' }}
-          </p>
-          <button class="option" v-for="item in results" :key="item.number" @click="show(item)">
-            #{{ item.number }} · {{ item.title }} · {{ item.state === 'open' ? '打开' : '已关闭' }}
-          </button>
-          <article v-if="detail && selected">
-            <button class="link" @click="detail = undefined">关闭详情</button>
-            <h3>#{{ detail.number }} {{ detail.title }}</h3>
-            <small
-              >{{ detail.author }} · {{ new Date(detail.updatedAt).toLocaleString() }} ·
-              {{ detail.labels.join(' / ') }}</small
-            >
-            <pre>{{ detail.body || '无正文' }}</pre>
-            <a
-              :href="'https://github.com/' + selected.fullName + '/issues/' + detail.number"
-              target="_blank"
-              rel="noopener noreferrer"
-              >查看原始 Issue ↗</a
-            >
-          </article>
-        </section>
+        </PanelBlock>
       </template>
     </template>
   </div>
@@ -372,29 +507,84 @@ onBeforeUnmount(() => {
 .gh {
   overflow-wrap: anywhere;
 }
-.row {
+.tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   flex-wrap: wrap;
 }
-button[aria-pressed='true'],
-a {
-  color: var(--purple-text);
-  border-color: currentColor;
+.gh-tabs {
+  flex: 1;
+  min-width: 220px;
 }
-p {
-  margin: 4px 0;
+.search-input {
+  flex: 1;
+  min-width: min(200px, 100%);
+  width: auto;
 }
-pre,
-code,
-button {
+.choice-btn {
   max-width: 100%;
-  white-space: pre-wrap;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+  white-space: normal;
+  text-align: left;
   overflow-wrap: anywhere;
 }
-article {
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
+.endpoint-tag {
+  align-self: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-input {
+.item {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.disclosure > summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.disclosure-body {
+  margin-top: 10px;
+}
+.issue-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--t) var(--ease),
+    border-color var(--t) var(--ease);
+}
+.issue-item:hover {
+  background: var(--paper);
+  border-color: var(--hairline-hover);
+}
+.issue-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+}
+.issue-main b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.detail-item {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.detail-body {
+  max-height: 360px;
+  overflow: auto;
 }
 </style>

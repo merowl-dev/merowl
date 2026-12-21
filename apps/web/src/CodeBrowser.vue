@@ -8,6 +8,8 @@ import Knowledge from './Knowledge.vue'
 import Investigate from './Investigate.vue'
 import AskCode from './AskCode.vue'
 import Icon from './design/vue/ui/Icon.vue'
+import Badge from './design/vue/ui/Badge.vue'
+import AlertBox from './design/vue/ui/AlertBox.vue'
 import SegmentedControl from './design/vue/ui/SegmentedControl.vue'
 import { confirmDialog } from './design/vue/overlay/manager'
 import { toast } from './design/vue/overlay/toast'
@@ -279,6 +281,7 @@ function update() {
       '将 ' +
       ref +
       ' 中未排除的 UTF-8 文本及符号保存在本机数据库，仅限本空间的所有者与管理员查看。请确认仓库可信且有权处理。不会调用模型或写入仓库。',
+    tone: 'danger',
     confirmText: '确认建立',
     onConfirm: ({ close }) => {
       close()
@@ -314,70 +317,85 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <div class="stack browser">
-    <div class="row">
-      <button class="link" @click="goBack()"><Icon name="folder" />仓库列表</button
-      ><span class="faint">/</span><b>{{ repo.github?.fullName ?? repo.mountKey }}</b
-      ><small class="end">{{ repo.github ? 'GitHub' : '本地' }} · 只读</small>
+  <div class="anx-stack-4 browser">
+    <div class="anx-row-2 anx-wrap">
+      <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm" @click="goBack()">
+        <Icon name="folder" :size="14" /> 仓库列表
+      </button>
+      <span class="anx-t-muted" aria-hidden="true">/</span>
+      <b class="anx-t-sm">{{ repo.github?.fullName ?? repo.mountKey }}</b>
+      <small class="anx-t-xs anx-t-muted anx-push">
+        {{ repo.github ? 'GitHub' : '本地' }} · 只读
+      </small>
     </div>
-    <section class="panel box stack">
-      <div class="row wrap">
-        <h2>{{ repo.github?.fullName ?? repo.mountKey }}</h2>
-        <span class="count">{{ snapshot?.ref || repo.ref }}</span>
-        <form class="row end wrap" @submit.prevent="update">
-          <input
-            class="anx-input ref"
-            aria-label="目标版本"
-            v-model.trim="target"
-            maxlength="180"
-            required
-            placeholder="HEAD、分支或标签"
-          />
-          <button class="anx-btn primary" :disabled="busy || !target">
-            <Icon name="refresh" />{{ busy ? '索引中…' : snapshot?.stats ? '增量更新' : '建立源码索引' }}
-          </button>
-        </form>
+    <section class="anx-panel">
+      <div class="anx-panel__body anx-stack-4">
+        <div class="anx-row-2 anx-wrap">
+          <h2 class="anx-t-h2">{{ repo.github?.fullName ?? repo.mountKey }}</h2>
+          <code class="anx-tag oid">{{ snapshot?.ref || repo.ref }}</code>
+          <form class="target-form" @submit.prevent="update">
+            <input
+              class="anx-input ref"
+              aria-label="目标版本"
+              v-model.trim="target"
+              maxlength="180"
+              required
+              placeholder="HEAD、分支或标签"
+            />
+            <button type="submit" class="anx-btn anx-btn--primary" :disabled="busy || !target">
+              <span v-if="busy" class="anx-btn__spinner" aria-hidden="true"></span>
+              <Icon v-else name="refresh" :size="16" />{{ busy ? '索引中…' : snapshot?.stats ? '增量更新' : '建立源码索引' }}
+            </button>
+          </form>
+        </div>
+        <div v-if="snapshot" class="anx-stack-2">
+          <div class="anx-row-2 anx-wrap">
+            <code class="anx-tag oid">{{ snapshot.commit }}</code>
+            <Badge
+              :text="selected === versions?.current ? '当前快照' : '历史快照'"
+              :tone="selected === versions?.current ? 'ok' : 'neutral'"
+            />
+          </div>
+          <p class="anx-t-muted anx-t-xs">
+            {{ snapshot.ref }} · {{ new Date(snapshot.indexedAt).toLocaleString() }} ·
+            {{ files.length }} 个文件 · {{ languages.map(label).join(' / ') || '仅文件清单' }}
+          </p>
+          <div v-if="snapshot.stats" class="anx-row-2 anx-wrap">
+            <Badge :text="'新增 ' + snapshot.stats.added" tone="outline" />
+            <Badge :text="'变更 ' + snapshot.stats.modified" tone="outline" />
+            <Badge :text="'移除 ' + snapshot.stats.deleted" tone="outline" />
+            <Badge :text="'复用 ' + snapshot.stats.reused" tone="outline" />
+            <Badge :text="'新处理 ' + snapshot.stats.computed" tone="outline" />
+            <Badge :text="'跳过 ' + snapshot.stats.skipped" tone="outline" />
+          </div>
+          <p v-else class="anx-t-sm">当前只有目录清单。确认建立源码索引后可阅读、检索和引用。</p>
+        </div>
+        <details v-if="versions" class="disclosure">
+          <summary>切换快照 · {{ versions.history.length }}</summary>
+          <div class="anx-stack-2 disclosure-body snapshot-list">
+            <button
+              v-for="v in versions.history"
+              :key="v.id"
+              type="button"
+              class="anx-btn anx-btn--sm anx-btn--block choice-btn"
+              :class="v.id === selected ? 'anx-btn--primary' : 'anx-btn--ghost'"
+              :aria-pressed="v.id === selected"
+              @click="select(v.id)"
+            >
+              {{ v.ref }} · {{ v.commit.slice(0, 9) }} · {{ new Date(v.indexedAt).toLocaleString() }}
+              {{ v.stats ? '' : '清单' }}
+            </button>
+          </div>
+        </details>
+        <p v-if="busy" class="anx-t-muted anx-t-sm">正在后台解析。完成前可以继续查看已发布的快照。</p>
+        <AlertBox
+          v-if="repo.failure"
+          tone="danger"
+          :text="'上次索引失败（' + repo.failure + '），已保留可用快照。请检查版本和挂载。'"
+        />
       </div>
-      <div v-if="snapshot" class="stack">
-        <div class="row wrap">
-          <code class="oid">{{ snapshot.commit }}</code
-          ><span class="badge" :class="selected === versions?.current ? 'done' : 'review'">{{
-            selected === versions?.current ? '当前快照' : '历史快照'
-          }}</span>
-        </div>
-        <small
-          >{{ snapshot.ref }} · {{ new Date(snapshot.indexedAt).toLocaleString() }} ·
-          {{ files.length }} 个文件 · {{ languages.map(label).join(' / ') || '仅文件清单' }}</small
-        >
-        <div v-if="snapshot.stats" class="row wrap">
-          <span>新增 {{ snapshot.stats.added }}</span
-          ><span>变更 {{ snapshot.stats.modified }}</span
-          ><span>移除 {{ snapshot.stats.deleted }}</span> <span>复用 {{ snapshot.stats.reused }}</span
-          ><span>新处理 {{ snapshot.stats.computed }}</span
-          ><span>跳过 {{ snapshot.stats.skipped }}</span>
-        </div>
-        <p v-else>当前只有目录清单。确认建立源码索引后可阅读、检索和引用。</p>
-      </div>
-      <details v-if="versions">
-        <summary>切换快照 · {{ versions.history.length }}</summary>
-        <div class="choices">
-          <button
-            v-for="v in versions.history"
-            :key="v.id"
-            :aria-pressed="v.id === selected"
-            @click="select(v.id)"
-          >
-            {{ v.ref }} · {{ v.commit.slice(0, 9) }} · {{ new Date(v.indexedAt).toLocaleString() }}
-            {{ v.stats ? '' : '清单' }}
-          </button>
-        </div>
-      </details>
-      <p v-if="busy">正在后台解析。完成前可以继续查看已发布的快照。</p>
-      <p v-if="repo.failure" role="alert">
-        上次索引失败（{{ repo.failure }}），已保留可用快照。请检查版本和挂载。
-      </p>
     </section>
-    <div role="alert" v-if="error">{{ error }}</div>
+    <AlertBox v-if="error" tone="danger" :text="error" />
     <template v-if="selected">
       <SegmentedControl v-if="snapshot?.stats" v-model="tab" :options="tabs" />
       <Knowledge
@@ -424,46 +442,54 @@ onBeforeUnmount(() => {
         />
       </KeepAlive>
     </template>
-    <section v-if="selected" v-show="tab === 'source' || !snapshot?.stats" class="panel explorer">
+    <section v-if="selected" v-show="tab === 'source' || !snapshot?.stats" class="anx-panel explorer">
       <aside>
-        <form class="stack" @submit.prevent="search">
+        <form class="anx-stack-3" @submit.prevent="search">
           <SegmentedControl v-model="kind" :options="kinds" />
-          <div class="row">
+          <div class="anx-row-2">
             <input
               v-model="query"
               required
               maxlength="128"
-              class="anx-input"
+              class="anx-input search-input"
               aria-label="代码检索"
               :placeholder="kind === 'path' ? '查找文件路径' : '输入关键词，回车检索'"
-            /><button class="icon" aria-label="搜索代码" :disabled="finding"><Icon name="search" /></button>
+            />
+            <button type="submit" class="anx-iconbtn" aria-label="搜索代码" :disabled="finding">
+              <Icon name="search" />
+            </button>
           </div>
         </form>
-        <div class="files" v-if="matches">
-          <div class="row">
-            <small
-              >{{ matches.length }}{{ truncated ? '+' : '' }} 条{{
+        <div class="files anx-stack-2" v-if="matches">
+          <div class="anx-row-2">
+            <small class="anx-t-xs anx-t-muted">
+              {{ matches.length }}{{ truncated ? '+' : '' }} 条{{
                 kind === 'call' ? '调用候选' : '结果'
-              }}</small
-            ><button class="link end" @click="query = ''">目录树</button>
+              }}
+            </small>
+            <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm anx-push" @click="query = ''">
+              目录树
+            </button>
           </div>
-          <p v-if="!matches.length">没有结果，请检查关键词或快照范围。</p>
+          <p v-if="!matches.length" class="anx-t-muted anx-t-sm">没有结果，请检查关键词或快照范围。</p>
           <button
-            class="match"
+            type="button"
+            class="anx-btn anx-btn--ghost anx-btn--sm anx-btn--block match-btn"
             v-for="(m, i) in matches"
             :key="i"
             @click="openFile(m.fileId, m.line, m.endLine)"
           >
-            <b>{{ m.path }}:{{ m.line }}</b
-            ><small>{{ m.preview }}</small>
+            <b>{{ m.path }}:{{ m.line }}</b>
+            <small>{{ m.preview }}</small>
           </button>
         </div>
-        <div class="files" v-else>
-          <small v-if="!tree.length">此快照没有可见文件。</small>
+        <div class="files anx-stack-2" v-else>
+          <p v-if="!tree.length" class="anx-t-muted anx-t-sm">此快照没有可见文件。</p>
           <button
+            type="button"
+            class="node"
             v-for="n in tree.slice(0, treeLimit)"
             :key="n.path"
-            class="node"
             :title="n.path"
             :style="{ paddingLeft: 8 + Math.min(8, n.depth) * 14 + 'px' }"
             :aria-expanded="n.file ? undefined : !folded.has(n.path)"
@@ -478,25 +504,34 @@ onBeforeUnmount(() => {
           >
             <Icon :name="n.file ? 'file' : 'folder'" :size="15" /><span>{{ n.title }}</span>
           </button>
-          <button v-if="tree.length > treeLimit" class="link" @click="treeLimit += 300">
+          <button
+            v-if="tree.length > treeLimit"
+            type="button"
+            class="anx-btn anx-btn--quiet anx-btn--sm"
+            @click="treeLimit += 300"
+          >
             继续显示（余 {{ tree.length - treeLimit }} 项）
           </button>
         </div>
       </aside>
       <div class="reader">
-        <p class="empty" v-if="!file">{{ loading ? '读取中…' : '从左侧目录或搜索结果选择文件' }}</p>
+        <p class="reader-empty anx-t-muted anx-t-sm" v-if="!file">
+          {{ loading ? '读取中…' : '从左侧目录或搜索结果选择文件' }}
+        </p>
         <template v-else>
-          <div class="fileHead row wrap">
-            <Icon name="code" /><strong>{{ file.path }}</strong
-            ><small
-              >{{ label(file.language) }} · {{ file.status ? statusLabel[file.status] : '仅清单' }}</small
-            >
+          <div class="fileHead anx-row-2 anx-wrap">
+            <Icon name="code" :size="16" /><strong>{{ file.path }}</strong>
+            <small class="anx-t-xs anx-t-muted">
+              {{ label(file.language) }} · {{ file.status ? statusLabel[file.status] : '仅清单' }}
+            </small>
           </div>
-          <p v-if="file.content === null" class="empty">当前快照未保存该文件正文。</p>
-          <p v-else-if="!lines.length" class="empty">空文件</p>
+          <p v-if="file.content === null" class="reader-empty anx-t-muted anx-t-sm">
+            当前快照未保存该文件正文。
+          </p>
+          <p v-else-if="!lines.length" class="reader-empty anx-t-muted anx-t-sm">空文件</p>
           <template v-else>
-            <div class="row wrap fileHead">
-              <form class="row" @submit.prevent="pick(jump)">
+            <div class="fileHead toolbar anx-row-2 anx-wrap">
+              <form class="anx-row-2" @submit.prevent="pick(jump)">
                 <input
                   v-model.number="jump"
                   type="number"
@@ -505,29 +540,57 @@ onBeforeUnmount(() => {
                   min="1"
                   :max="lines.length"
                   required
-                /><button class="link">跳行</button><small>共 {{ lines.length }} 行</small>
+                />
+                <button type="submit" class="anx-btn anx-btn--quiet anx-btn--sm">跳行</button>
+                <small class="anx-t-xs anx-t-muted">共 {{ lines.length }} 行</small>
               </form>
-              <button class="link" :aria-pressed="extend" @click="extend = !extend">
-                {{ extend ? '结束多选' : '多行选择' }}</button
-              ><span class="end">L{{ start }}{{ end !== start ? '–' + end : '' }}</span>
-              <button class="secondary" @click="cite">生成引用</button>
+              <button
+                type="button"
+                class="anx-btn anx-btn--sm"
+                :class="extend ? 'anx-btn--primary' : 'anx-btn--ghost'"
+                :aria-pressed="extend"
+                @click="extend = !extend"
+              >
+                {{ extend ? '结束多选' : '多行选择' }}
+              </button>
+              <span class="anx-t-xs anx-t-muted anx-push">L{{ start }}{{ end !== start ? '–' + end : '' }}</span>
+              <button type="button" class="anx-btn anx-btn--ghost anx-btn--sm" @click="cite">
+                生成引用
+              </button>
             </div>
-            <details v-if="file.symbols.length">
+            <details v-if="file.symbols.length" class="disclosure reader-disclosure">
               <summary>符号与调用候选 · {{ file.symbols.length }}</summary>
-              <div class="outline">
-                <button v-for="(s, i) in file.symbols" :key="i" class="link" @click="pick(s.line, s.endLine)">
+              <div class="outline disclosure-body">
+                <button
+                  type="button"
+                  class="anx-btn anx-btn--quiet anx-btn--sm outline-btn"
+                  v-for="(s, i) in file.symbols"
+                  :key="i"
+                  @click="pick(s.line, s.endLine)"
+                >
                   L{{ s.line }} · {{ s.kind === 'call' ? '调用候选' : s.kind }} ·
                   {{ s.owner ? s.owner + '.' : '' }}{{ s.name }}
                 </button>
               </div>
             </details>
-            <div v-if="evidence" class="proof stack" aria-live="polite">
-              <b>证据 · {{ evidence.path }}:{{ start }}{{ end !== start ? '–' + end : '' }}</b
-              ><code>{{ evidence.excerpt }}</code>
-              <small>SHA-256 · {{ evidence.digest }}</small>
-              <div class="row wrap">
-                <a class="link" :href="link" target="_blank" rel="noopener noreferrer">在新标签回查</a>
-                <button class="link end" @click="copy"><Icon name="copy" />复制证据</button>
+            <div v-if="evidence" class="proof anx-stack-2" aria-live="polite">
+              <b class="anx-t-sm">
+                证据 · {{ evidence.path }}:{{ start }}{{ end !== start ? '–' + end : '' }}
+              </b>
+              <code class="anx-code anx-code--wrap">{{ evidence.excerpt }}</code>
+              <small class="anx-t-xs anx-t-muted">SHA-256 · {{ evidence.digest }}</small>
+              <div class="anx-row-2 anx-wrap">
+                <a
+                  class="anx-btn anx-btn--quiet anx-btn--sm"
+                  :href="link"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  在新标签回查
+                </a>
+                <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm anx-push" @click="copy">
+                  <Icon name="copy" :size="14" /> 复制证据
+                </button>
               </div>
             </div>
             <div ref="reader" class="source" tabindex="0" aria-label="代码阅读器">
@@ -537,16 +600,29 @@ onBeforeUnmount(() => {
                 :data-line="l.line"
                 :class="{ marked: l.line >= start && l.line <= end }"
               >
-                <button :aria-label="'选择第 ' + l.line + ' 行'" @click="highlight(l.line, $event.shiftKey)">
-                  {{ l.line }}</button
-                ><span v-for="(part, i) in l.pieces" :key="i" :class="part.style">{{ part.value }}</span>
+                <button
+                  type="button"
+                  :aria-label="'选择第 ' + l.line + ' 行'"
+                  @click="highlight(l.line, $event.shiftKey)"
+                >
+                  {{ l.line }}
+                </button>
+                <span v-for="(part, i) in l.pieces" :key="i" :class="part.style">{{ part.value }}</span>
               </div>
             </div>
-            <div class="fileHead row wrap">
-              <small>点击行号选取，Shift 或多行选择可扩展范围</small>
-              <button class="link end" v-if="page > 0" @click="pick((page - 1) * chunk + 1)">上一页</button>
+            <div class="fileHead toolbar anx-row-2 anx-wrap">
+              <small class="anx-t-xs anx-t-muted">点击行号选取，Shift 或多行选择可扩展范围</small>
               <button
-                class="link"
+                type="button"
+                class="anx-btn anx-btn--quiet anx-btn--sm anx-push"
+                v-if="page > 0"
+                @click="pick((page - 1) * chunk + 1)"
+              >
+                上一页
+              </button>
+              <button
+                type="button"
+                class="anx-btn anx-btn--quiet anx-btn--sm"
                 v-if="(page + 1) * chunk < lines.length"
                 @click="pick((page + 1) * chunk + 1)"
               >
@@ -560,33 +636,46 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
-.wrap {
-  flex-wrap: wrap;
-}
-.ref {
-  max-width: 174px;
-  width: 100%;
-  height: 37px;
-}
 .browser {
   overflow-wrap: anywhere;
 }
-.browser code {
-  font-size: 13px;
-}
-.browser .oid {
+.oid {
+  font-family: var(--font-mono);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
-.source button:focus-visible {
-  outline-offset: -2px;
+.target-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
-.link[aria-pressed='true'] {
-  background: var(--soft);
-  padding: 4px;
-  border-radius: 5px;
+.ref {
+  max-width: 200px;
+  width: 100%;
 }
-.browser [role='alert'] {
-  color: var(--danger);
+.disclosure > summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.disclosure-body {
+  margin-top: 10px;
+}
+.snapshot-list {
+  max-height: 260px;
+  overflow: auto;
+}
+.choice-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .explorer {
   display: grid;
@@ -595,13 +684,10 @@ onBeforeUnmount(() => {
 }
 .explorer aside {
   border-right: 1px solid var(--border);
-  background: var(--side);
-  padding: 13px;
+  background: var(--surface-2);
+  padding: 14px;
 }
-.explorer aside form {
-  gap: 10px;
-}
-.explorer aside input {
+.search-input {
   min-width: 0;
   flex: 1;
 }
@@ -610,72 +696,95 @@ onBeforeUnmount(() => {
   max-height: 64vh;
   overflow: auto;
 }
-.files .node,
-.match {
+.match-btn {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  height: auto;
+  padding: 8px 10px;
+  white-space: normal;
+  text-align: left;
+}
+.match-btn small {
+  color: var(--muted-text);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.node {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
   text-align: left;
   padding: 7px 8px;
-  width: 100%;
-  border-radius: 6px;
-  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color var(--t) var(--ease),
+    color var(--t) var(--ease);
+}
+.node:hover {
+  background: var(--surface);
+}
+.node[aria-current='true'] {
+  background: var(--surface);
+  color: var(--acid);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 .node span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.files button:hover,
-.node[aria-current='true'] {
-  color: var(--purple-text);
-  background: var(--soft);
-}
-.files .match {
-  display: grid;
-  margin-top: 6px;
-}
-.files p {
-  font-size: 13px;
-  color: var(--muted-text);
-  margin-top: 12px;
-}
 .reader {
   min-width: 0;
   min-height: 380px;
 }
+.reader-empty {
+  padding: 16px;
+}
 .fileHead,
-.reader details {
+.reader-disclosure {
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   font-size: 13px;
 }
-summary {
-  cursor: pointer;
-  color: var(--purple-text);
-  font-size: 13px;
-}
-summary + div {
-  margin-top: 10px;
+.toolbar {
+  gap: 8px;
 }
 .outline {
   display: grid;
   max-height: 176px;
-  gap: 6px;
+  gap: 4px;
   overflow: auto;
 }
+.outline-btn {
+  width: 100%;
+  justify-content: flex-start;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
 .goto {
-  width: 82px;
-  height: 30px;
+  width: 88px;
   font-family: var(--font-mono);
 }
 .proof {
-  padding: 15px;
-  background: var(--soft);
-  gap: 10px;
+  padding: 15px 16px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
 }
 .proof code {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   max-height: 130px;
   overflow: auto;
 }
@@ -704,17 +813,27 @@ summary + div {
   padding-right: 14px;
   margin-right: 14px;
   border-right: 1px solid var(--border);
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+  cursor: pointer;
 }
 .source button:hover {
   color: var(--acid);
 }
+.source button:focus-visible {
+  outline-offset: -2px;
+}
 .marked,
 .marked button {
-  background: var(--soft);
-  color: var(--purple-text);
+  background: color-mix(in srgb, var(--acid) 10%, transparent);
+  color: var(--ink);
+}
+.marked button {
+  color: var(--acid);
 }
 .keyword {
-  color: var(--purple-text);
+  color: var(--acid);
   font-weight: 600;
 }
 .str {
@@ -744,8 +863,8 @@ summary + div {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  .browser form.end {
-    margin-left: 0 !important;
+  .target-form {
+    margin-left: 0;
   }
   .ref {
     max-width: 140px;

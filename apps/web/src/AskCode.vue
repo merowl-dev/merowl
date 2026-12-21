@@ -6,6 +6,8 @@ import { computed, ref, watch, onBeforeUnmount, onMounted } from 'vue'
 import type { Answer, Model, Endpoint, CodeBody, Candidate, ContextItem } from '@merowl/contracts'
 import { request, RequestError } from './session'
 import Icon from './design/vue/ui/Icon.vue'
+import PanelBlock from './design/vue/ui/PanelBlock.vue'
+import AlertBox from './design/vue/ui/AlertBox.vue'
 const props = defineProps<{ extract?: boolean; api: string; file?: CodeBody; line: number; commit: string }>()
 const emit = defineEmits<{
   open: [id: string, line: number, end: number]
@@ -142,191 +144,278 @@ function send() {
 }
 </script>
 <template>
-  <section class="panel box stack ask">
-    <div class="row">
-      <Icon name="zap" />
-      <h2>{{ extract ? 'AI 知识提取' : '代码与知识问答' }}</h2>
-      <code class="end">{{ commit.slice(0, 10) }}</code>
-    </div>
-    <p v-if="!models.length && !busy">请在左侧「模型与用量」添加并启用服务。</p>
-    <form v-else class="stack" @submit.prevent="estimate">
-      <label v-if="bot"
-        ><input v-model="using" type="checkbox" :disabled="busy || !available" /> 使用机器人 {{ bot.name }} ·
-        v{{ bot.version
-        }}<small v-if="!available">当前绑定、权限或模型不可用。请在机器人管理中检查。</small></label
-      >
-      <small v-if="activeBot">{{ activeBot.duties }} · 累计限额 ¥{{ activeBot.budget }}</small>
-      <div class="choices">
-        <button
-          v-for="m in models.filter((m) => !activeBot || activeBot.modelId === m.id)"
-          :key="m.id"
-          type="button"
-          :aria-pressed="m.id === selected"
-          :disabled="busy || waiting"
-          @click="selected = m.id"
-        >
-          {{ m.model }} · {{ m.credentialName ?? '免密' }} · {{ m.endpoint }}
-        </button>
-      </div>
-      <small v-if="extract">仅发送所选位置附近的片段。模型需要支持 JSON，提取结果仅作候选。</small>
-      <label v-else
-        ><input
-          type="checkbox"
-          v-model="useKnowledge"
-          :disabled="busy || waiting || (!!activeBot && !activeBot.permissions.knowledge)"
-        />
-        检索本快照已确认知识</label
-      >
-      <label v-if="file?.content && !extract"
-        ><input type="checkbox" v-model="include" :disabled="busy || waiting" /> 包含 {{ file.path }} 第
-        {{ line }} 行附近代码</label
-      >
-      <textarea
-        class="anx-textarea"
-        v-model.trim="question"
-        :disabled="busy || waiting"
-        :aria-label="extract ? '提取要求' : '代码问题'"
-        required
-        minlength="2"
-        maxlength="800"
-        placeholder="输入问题，尽量包含函数名或错误文本"
-      ></textarea>
-      <button
-        v-if="!waiting"
-        class="secondary"
-        :disabled="busy || !question || !choice || (extract && !file?.content)"
-      >
-        检索并预估费用
-      </button>
-    </form>
-    <p role="alert" v-if="error">{{ error }}</p>
-    <details v-if="recent.length && !waiting">
-      <summary>本快照最近提问 · {{ recent.length }}</summary>
-      <button class="option" v-for="r in recent" :key="r.id" @click="viewHistory(r.id)">
-        {{ r.question }} · {{ r.status }}
-      </button>
-    </details>
-    <template v-if="result">
-      <details v-if="result.bot" open>
-        <summary>机器人 {{ result.bot.name }} · v{{ result.bot.version }} · {{ result.bot.tone }}</summary>
-        <p>{{ result.bot.duties }}</p>
-        <p>{{ result.bot.prompt }}</p>
-      </details>
-      <section class="summary stack" v-if="result.status === 'preview'">
-        <b>{{ local ? '本地推理' : '外部服务 · 请确认外发授权' }} · {{ choice?.endpoint }}</b>
-        <p>
-          预计输入 {{ result.estimate }} Token · 按输出 256 Token 估算 ¥{{ estimateCost }} · 本次预留 ¥{{
-            Number(result.reserved)
-          }}
-        </p>
-        <small
-          >输出上限 512 Token · 可用预算约 ¥{{
-            Number((Number(choice?.budget) - Number(choice?.held) - Number(choice?.spent)).toFixed(8))
-          }}</small
-        >
-        <small
-          >单价由管理员提供。预留按保守估算计算，最终费用以实际用量及服务商账单为准。报价有效至
-          {{ new Date(result.expires).toLocaleTimeString() }}。</small
-        >
-        <p>确认后将问题、以下知识、片段及相对路径发送给所选服务。请先检查敏感信息。</p>
-      </section>
-      <div class="summary stack" v-else-if="result.status === 'done'">
-        <h2>{{ quotedModel?.model ?? '历史模型' }} · 回答</h2>
-        <p class="answer">{{ result.answer }}</p>
-        <small
-          >输入 {{ result.inputTokens ?? '未知' }} · 输出 {{ result.outputTokens ?? '未知' }} Token ·
-          {{ result.cost === null ? '费用待核账' : '估算 ¥' + Number(result.cost) }}</small
-        >
-        <small>仅核验编号与来源。项目文档描述预期，不能证明代码已实现。请核对未展示的调用路径。</small>
-      </div>
-      <div v-else-if="waiting" class="row" role="status">
-        {{ result.status === 'sending' ? '模型正在回答…' : '已排队，等待 Worker…'
-        }}<button class="link" :disabled="busy" @click="run(poll)">刷新状态</button>
-      </div>
-      <p v-else role="alert">
-        {{ result.failure }} ·
-        {{
-          result.status === 'unknown'
-            ? '请求结果未知，预留额度已保留，切勿重复提交。'
-            : '未获得完整回答，请核对配置与授权。'
-        }}
-      </p>
-      <section v-if="result.result?.drafts?.length" class="stack">
-        <article v-for="(d, i) in result.result.drafts" :key="i">
-          <b
-            >候选 · {{ d.source }} ·
-            {{
-              { module: '模块职责', business: '业务规则', style: '编码规范', architecture: '架构约束' }[
-                d.kind
-              ]
-            }}</b
-          >
-          <p>{{ d.body }}</p>
-          <button v-if="extract" class="secondary" @click="adopt(d)">带入审核</button
-          ><small v-else>在知识库的提取记录中审核</small>
-        </article>
-      </section>
-      <div class="stack refs" v-for="(k, i) in result.context?.knowledge" :key="k.id">
-        <b>K{{ i + 1 }} · v{{ k.version }} · {{ commit.slice(0, 10) }}</b>
-        <p>{{ k.body }}</p>
-        <small v-if="k.channels?.length">命中 · {{ k.channels.join(' / ') }}</small>
-        <MaterialLink
-          v-if="k.materialId"
-          :id="k.materialId"
-          :path="k.path"
-          :line="k.line"
-          :api="api"
-          @error="emit('error', $event)"
-        />
-        <button v-if="k.fileId && k.line" class="link" @click="emit('open', k.fileId, k.line, k.line)">
-          {{ k.path }}:{{ k.line }}
-        </button>
-        <small v-if="result.status === 'done'"
-          >{{ result.citations.includes('K' + (i + 1)) ? '模型引用' : '仅供参考' }} · {{ k.id }}</small
-        >
-      </div>
-      <div class="stack refs" v-for="e in result.evidence" :key="e.id">
-        <button class="link" :disabled="!!waiting" @click="emit('open', e.fileId, e.line, e.endLine)">
-          {{ e.id }} · {{ e.path }}:{{ e.line }}–{{ e.endLine }} <Icon name="code" />
-        </button>
-        <small v-if="result.status === 'done'">{{
-          result.citations.includes(e.id) ? '模型引用' : '仅供参考'
-        }}</small>
-        <pre>{{ e.excerpt }}</pre>
-      </div>
-      <button v-if="result.status === 'preview'" class="anx-btn primary" :disabled="busy" @click="send">
-        {{ local ? '确认本地推理' : '确认外发并提问' }}
-      </button>
+  <PanelBlock :title="extract ? 'AI 知识提取' : '代码与知识问答'">
+    <template #actions>
+      <span class="anx-appicon anx-appicon--sm" aria-hidden="true"><Icon name="zap" /></span>
+      <span class="anx-tag">{{ commit.slice(0, 10) }}</span>
     </template>
-  </section>
+    <div class="anx-stack-4">
+      <AlertBox v-if="!models.length && !busy" tone="info" text="请在左侧「模型与用量」添加并启用服务。" />
+      <form v-else class="anx-stack-3" @submit.prevent="estimate">
+        <label v-if="bot" class="anx-checkline">
+          <input v-model="using" type="checkbox" :disabled="busy || !available" />
+          <span class="anx-checkline__text"
+            ><strong>使用机器人 {{ bot.name }} · v{{ bot.version }}</strong
+            ><span v-if="!available" class="checkline-note"
+              >当前绑定、权限或模型不可用。请在机器人管理中检查。</span
+            ></span
+          >
+        </label>
+        <p v-if="activeBot" class="anx-t-xs anx-t-muted">
+          {{ activeBot.duties }} · 累计限额 ¥{{ activeBot.budget }}
+        </p>
+        <div class="anx-row-2 anx-wrap">
+          <button
+            v-for="m in models.filter((m) => !activeBot || activeBot.modelId === m.id)"
+            :key="m.id"
+            type="button"
+            class="anx-btn anx-btn--sm model-choice"
+            :class="m.id === selected ? 'anx-btn--primary' : 'anx-btn--ghost'"
+            :aria-pressed="m.id === selected"
+            :disabled="busy || waiting"
+            @click="selected = m.id"
+          >
+            {{ m.model }} · {{ m.credentialName ?? '免密' }} · {{ m.endpoint }}
+          </button>
+        </div>
+        <p v-if="extract" class="anx-t-xs anx-t-muted">
+          仅发送所选位置附近的片段。模型需要支持 JSON，提取结果仅作候选。
+        </p>
+        <label v-else class="anx-checkline">
+          <input
+            type="checkbox"
+            v-model="useKnowledge"
+            :disabled="busy || waiting || (!!activeBot && !activeBot.permissions.knowledge)"
+          />
+          <span class="anx-checkline__text">检索本快照已确认知识</span>
+        </label>
+        <label v-if="file?.content && !extract" class="anx-checkline">
+          <input type="checkbox" v-model="include" :disabled="busy || waiting" />
+          <span class="anx-checkline__text">包含 {{ file.path }} 第 {{ line }} 行附近代码</span>
+        </label>
+        <textarea
+          class="anx-textarea"
+          v-model.trim="question"
+          :disabled="busy || waiting"
+          :aria-label="extract ? '提取要求' : '代码问题'"
+          required
+          minlength="2"
+          maxlength="800"
+          placeholder="输入问题，尽量包含函数名或错误文本"
+        ></textarea>
+        <div class="anx-form-actions">
+          <button
+            v-if="!waiting"
+            type="submit"
+            class="anx-btn anx-btn--ghost"
+            :disabled="busy || !question || !choice || (extract && !file?.content)"
+          >
+            检索并预估费用
+          </button>
+        </div>
+      </form>
+      <AlertBox v-if="error" tone="danger" :text="error" />
+      <details v-if="recent.length && !waiting" class="disclosure">
+        <summary>本快照最近提问 · {{ recent.length }}</summary>
+        <div class="anx-stack-2 disclosure-body">
+          <button
+            v-for="r in recent"
+            :key="r.id"
+            type="button"
+            class="anx-btn anx-btn--quiet anx-btn--sm history-item"
+            @click="viewHistory(r.id)"
+          >
+            {{ r.question }} · {{ r.status }}
+          </button>
+        </div>
+      </details>
+      <template v-if="result">
+        <details v-if="result.bot" open class="disclosure">
+          <summary>
+            机器人 {{ result.bot.name }} · v{{ result.bot.version }} · {{ result.bot.tone }}
+          </summary>
+          <div class="anx-stack-2 disclosure-body">
+            <p class="anx-t-sm">{{ result.bot.duties }}</p>
+            <p class="anx-t-sm prompt-text">{{ result.bot.prompt }}</p>
+          </div>
+        </details>
+        <section class="anx-alert anx-alert--warn" v-if="result.status === 'preview'" aria-label="费用预估">
+          <Icon name="alert-triangle" :size="18" />
+          <div class="anx-alert__body anx-stack-2">
+            <p class="anx-alert__title">
+              {{ local ? '本地推理' : '外部服务 · 请确认外发授权' }} · {{ choice?.endpoint }}
+            </p>
+            <p class="anx-alert__text">
+              预计输入 {{ result.estimate }} Token · 按输出 256 Token 估算 ¥{{ estimateCost }} · 本次预留 ¥{{
+                Number(result.reserved)
+              }}
+            </p>
+            <p class="anx-alert__text">
+              输出上限 512 Token · 可用预算约 ¥{{
+                Number((Number(choice?.budget) - Number(choice?.held) - Number(choice?.spent)).toFixed(8))
+              }}
+            </p>
+            <p class="anx-alert__text">
+              单价由管理员提供。预留按保守估算计算，最终费用以实际用量及服务商账单为准。报价有效至
+              {{ new Date(result.expires).toLocaleTimeString() }}。
+            </p>
+            <p class="anx-alert__text">确认后将问题、以下知识、片段及相对路径发送给所选服务。请先检查敏感信息。</p>
+          </div>
+        </section>
+        <section class="anx-alert anx-alert--info" v-else-if="result.status === 'done'" aria-label="回答">
+          <Icon name="check-circle" :size="18" />
+          <div class="anx-alert__body anx-stack-2">
+            <h2 class="anx-t-h3">{{ quotedModel?.model ?? '历史模型' }} · 回答</h2>
+            <p class="answer anx-t-sm">{{ result.answer }}</p>
+            <p class="anx-alert__text">
+              输入 {{ result.inputTokens ?? '未知' }} · 输出 {{ result.outputTokens ?? '未知' }} Token ·
+              {{ result.cost === null ? '费用待核账' : '估算 ¥' + Number(result.cost) }}
+            </p>
+            <p class="anx-alert__text">仅核验编号与来源。项目文档描述预期，不能证明代码已实现。请核对未展示的调用路径。</p>
+          </div>
+        </section>
+        <div v-else-if="waiting" class="anx-alert anx-alert--info" role="status">
+          <Icon name="clock" :size="18" />
+          <div class="anx-alert__body anx-row-2 anx-wrap">
+            <span class="anx-alert__text"
+              >{{ result.status === 'sending' ? '模型正在回答…' : '已排队，等待 Worker…' }}</span
+            >
+            <button type="button" class="anx-btn anx-btn--quiet anx-btn--sm" :disabled="busy" @click="run(poll)">
+              刷新状态
+            </button>
+          </div>
+        </div>
+        <AlertBox v-else tone="danger">
+          {{ result.failure }} ·
+          {{
+            result.status === 'unknown'
+              ? '请求结果未知，预留额度已保留，切勿重复提交。'
+              : '未获得完整回答，请核对配置与授权。'
+          }}
+        </AlertBox>
+        <div v-if="result.result?.drafts?.length" class="anx-stack-3">
+          <article v-for="(d, i) in result.result.drafts" :key="i" class="anx-stack-2 item">
+            <div class="anx-row-2 anx-wrap">
+              <span class="anx-badge anx-badge--neutral">候选</span>
+              <span class="anx-t-xs anx-t-muted">
+                {{ d.source }} ·
+                {{
+                  { module: '模块职责', business: '业务规则', style: '编码规范', architecture: '架构约束' }[
+                    d.kind
+                  ]
+                }}
+              </span>
+            </div>
+            <p class="anx-t-sm prompt-text">{{ d.body }}</p>
+            <div>
+              <button v-if="extract" type="button" class="anx-btn anx-btn--ghost anx-btn--sm" @click="adopt(d)">
+                带入审核
+              </button>
+              <span v-else class="anx-t-xs anx-t-muted">在知识库的提取记录中审核</span>
+            </div>
+          </article>
+        </div>
+        <div class="anx-stack-2 item" v-for="(k, i) in result.context?.knowledge" :key="k.id">
+          <div class="anx-row-2 anx-wrap">
+            <b>K{{ i + 1 }} · v{{ k.version }}</b>
+            <span class="anx-tag">{{ commit.slice(0, 10) }}</span>
+          </div>
+          <p class="anx-t-sm prompt-text">{{ k.body }}</p>
+          <p v-if="k.channels?.length" class="anx-t-xs anx-t-muted">命中 · {{ k.channels.join(' / ') }}</p>
+          <MaterialLink
+            v-if="k.materialId"
+            :id="k.materialId"
+            :path="k.path"
+            :line="k.line"
+            :api="api"
+            @error="emit('error', $event)"
+          />
+          <div v-if="k.fileId && k.line">
+            <button
+              type="button"
+              class="anx-btn anx-btn--quiet anx-btn--sm"
+              @click="emit('open', k.fileId, k.line, k.line)"
+            >
+              {{ k.path }}:{{ k.line }}
+            </button>
+          </div>
+          <p v-if="result.status === 'done'" class="anx-t-xs anx-t-muted">
+            {{ result.citations.includes('K' + (i + 1)) ? '模型引用' : '仅供参考' }} · {{ k.id }}
+          </p>
+        </div>
+        <div class="anx-stack-2 item" v-for="e in result.evidence" :key="e.id">
+          <div>
+            <button
+              type="button"
+              class="anx-btn anx-btn--quiet anx-btn--sm"
+              :disabled="!!waiting"
+              @click="emit('open', e.fileId, e.line, e.endLine)"
+            >
+              {{ e.id }} · {{ e.path }}:{{ e.line }}–{{ e.endLine }} <Icon name="code" />
+            </button>
+          </div>
+          <p v-if="result.status === 'done'" class="anx-t-xs anx-t-muted">
+            {{ result.citations.includes(e.id) ? '模型引用' : '仅供参考' }}
+          </p>
+          <pre class="anx-code anx-code--wrap evidence-code">{{ e.excerpt }}</pre>
+        </div>
+        <div v-if="result.status === 'preview'">
+          <button
+            type="button"
+            class="anx-btn anx-btn--primary"
+            :disabled="busy"
+            @click="send"
+          >
+            {{ local ? '确认本地推理' : '确认外发并提问' }}
+          </button>
+        </div>
+      </template>
+    </div>
+  </PanelBlock>
 </template>
 <style scoped>
-.ask .summary {
-  gap: 8px;
-}
-summary {
+.disclosure > summary {
   cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
 }
-.ask .option {
-  width: 100%;
-  margin-top: 6px;
+.disclosure-body {
+  margin-top: 10px;
 }
-.ask p,
+.item {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.prompt-text,
 .answer {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.refs {
-  gap: 5px;
+.checkline-note {
+  display: block;
+  color: var(--muted-text);
+  font-size: 12px;
+  margin-top: 2px;
 }
-.refs pre {
-  white-space: pre-wrap;
-  padding: 12px;
-  max-height: 200px;
-  overflow: auto;
+.model-choice {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+  white-space: normal;
+  text-align: left;
+}
+.history-item {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  padding-block: 6px;
   overflow-wrap: anywhere;
 }
-[role='alert'] {
-  color: var(--danger);
+.evidence-code {
+  max-height: 200px;
+  overflow: auto;
 }
 </style>

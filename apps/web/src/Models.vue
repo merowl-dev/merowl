@@ -4,6 +4,11 @@ import ModelPolicy from './ModelPolicy.vue'
 import type { Model, Endpoint, Policy, Catalog } from '@merowl/contracts'
 import { request, RequestError } from './session'
 import Icon from './design/vue/ui/Icon.vue'
+import TabBar from './design/vue/ui/TabBar.vue'
+import PanelBlock from './design/vue/ui/PanelBlock.vue'
+import Badge from './design/vue/ui/Badge.vue'
+import AlertBox from './design/vue/ui/AlertBox.vue'
+import FieldInput from './design/vue/ui/FieldInput.vue'
 import { confirmDialog } from './design/vue/overlay/manager'
 import { toast } from './design/vue/overlay/toast'
 const props = defineProps<{ space: string }>()
@@ -157,19 +162,31 @@ function change(m: Model, remove = false) {
 onMounted(() => run(refresh))
 </script>
 <template>
-  <div class="stack">
-    <div class="row controls">
+  <div class="anx-stack-4">
+    <div class="controls">
+      <TabBar :active="view" class="models-tabs">
+        <button
+          v-for="(label, k) in tabs"
+          :key="k"
+          type="button"
+          role="tab"
+          class="anx-tab"
+          :aria-selected="view === k"
+          @click="view = k"
+        >
+          {{ label }}
+        </button>
+      </TabBar>
       <button
-        v-for="(label, k) in tabs"
-        :key="k"
-        class="secondary"
-        :aria-pressed="view === k"
-        @click="view = k"
+        type="button"
+        class="anx-btn anx-btn--ghost anx-btn--sm"
+        :disabled="busy"
+        @click="run(refresh)"
       >
-        {{ label }}</button
-      ><button class="link end" :disabled="busy" @click="run(refresh)">刷新数据</button>
+        <Icon name="refresh" />刷新数据
+      </button>
     </div>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <AlertBox v-if="error" tone="danger" :text="error" />
     <ModelPolicy
       v-if="view !== 'models' && policy && catalog"
       :key="view"
@@ -182,184 +199,295 @@ onMounted(() => run(refresh))
       @refresh="run(refresh)"
       @error="emit('error', $event)"
     />
-    <div v-if="view === 'models'" class="split models">
-      <section class="panel box stack">
-        <div class="row">
-          <h2>空间模型</h2>
-          <span class="count">{{ items.length }}</span
-          ><button class="icon end" aria-label="刷新用量" :disabled="busy" @click="run(refresh)">
-            <Icon name="refresh" />
-          </button>
-        </div>
-        <p v-if="!items.length && ready">还没有模型。选择部署者允许的服务，先获取列表或手动填写模型标识。</p>
-        <article v-for="m in items" :key="m.id" class="stack">
-          <div class="row">
-            <b>{{ m.model }}</b
-            ><span class="badge end" :class="{ done: m.enabled }">{{ m.enabled ? '已启用' : '已停用' }}</span>
-          </div>
-          <code>{{ m.endpoint }}</code>
-          <small
-            >{{ m.credentialName ?? '免密' }} {{ m.credentialEnabled === false ? '· 凭证停用' : '' }} ·
-            每百万输入 ¥{{ Number(m.input) }} / 输出 ¥{{ Number(m.output) }}</small
-          >
-          <small
-            >已发起 {{ m.calls }} 次 · 已知用量 {{ m.tokens }} Token · 待核账 {{ m.unresolved }} 次</small
-          >
-          <progress
-            :value="Math.min(Number(m.budget), Number(m.held) + Number(m.spent))"
-            :max="Number(m.budget) || 1"
-          />
-          <small
-            >已用 ¥{{ Number(m.spent) }} · 预留 ¥{{ Number(m.held) }} · 总额 ¥{{ Number(m.budget) }}</small
-          >
-          <div class="row">
-            <button class="secondary" :disabled="busy" @click="editBudget(m)">
-              {{ editing === m.id ? '取消' : '调整预算' }}
-            </button>
-            <button class="secondary" :disabled="busy" @click="change(m)">
-              {{ m.enabled ? '停用' : '启用' }}</button
-            ><button class="link end" :disabled="busy" @click="change(m, true)">移除</button>
-          </div>
-          <form v-if="editing === m.id" class="stack" @submit.prevent="adjust(m)">
-            <label
-              >新预算（元）<input
-                class="anx-input"
-                required
-                type="number"
-                step="0.0001"
-                min="0"
-                max="100000"
-                v-model.number="limit"
-            /></label>
-            <button class="secondary" :disabled="busy">保存预算</button>
-          </form>
-        </article>
-        <p>进入「项目仓库 → 查看代码 → 代码问答」选择模型。停用后不再接受新的推理请求。</p>
-      </section>
-      <form class="panel box stack" @submit.prevent="save" autocomplete="off">
-        <h2>添加兼容服务</h2>
-        <small>服务地址由部署者配置。切换地址会清空当前密钥。</small>
-        <div class="choices">
+    <div v-if="view === 'models'" class="anx-grid-2">
+      <PanelBlock title="空间模型" :subtitle="items.length + ' 个'">
+        <template #actions>
           <button
             type="button"
+            class="anx-iconbtn"
+            aria-label="刷新用量"
+            title="刷新用量"
             :disabled="busy"
-            v-for="e in endpoints"
-            :key="e.url"
-            :aria-pressed="e.url === url"
-            @click="url = e.url"
+            @click="run(refresh)"
           >
-            {{ e.local ? '本地' : '外部' }} · {{ e.url }}
+            <Icon name="refresh" />
           </button>
+        </template>
+        <div class="anx-stack-4">
+          <p v-if="!items.length && ready" class="anx-t-muted">
+            还没有模型。选择部署者允许的服务，先获取列表或手动填写模型标识。
+          </p>
+          <article v-for="m in items" :key="m.id" class="anx-stack-3 model-item">
+            <div class="anx-row-2 anx-wrap">
+              <strong>{{ m.model }}</strong>
+              <span class="anx-push"
+                ><Badge :text="m.enabled ? '已启用' : '已停用'" :tone="m.enabled ? 'ok' : 'neutral'"
+              /></span>
+            </div>
+            <span class="anx-tag endpoint-tag">{{ m.endpoint }}</span>
+            <p class="anx-t-xs anx-t-muted">
+              {{ m.credentialName ?? '免密' }} {{ m.credentialEnabled === false ? '· 凭证停用' : '' }} ·
+              每百万输入 ¥{{ Number(m.input) }} / 输出 ¥{{ Number(m.output) }}
+            </p>
+            <p class="anx-t-xs anx-t-muted">
+              已发起 {{ m.calls }} 次 · 已知用量 {{ m.tokens }} Token · 待核账 {{ m.unresolved }} 次
+            </p>
+            <progress
+              class="budget-progress"
+              :value="Math.min(Number(m.budget), Number(m.held) + Number(m.spent))"
+              :max="Number(m.budget) || 1"
+            />
+            <p class="anx-t-xs anx-t-muted">
+              已用 ¥{{ Number(m.spent) }} · 预留 ¥{{ Number(m.held) }} · 总额 ¥{{ Number(m.budget) }}
+            </p>
+            <div class="anx-row-2 anx-wrap">
+              <button
+                type="button"
+                class="anx-btn anx-btn--ghost anx-btn--sm"
+                :disabled="busy"
+                @click="editBudget(m)"
+              >
+                {{ editing === m.id ? '取消' : '调整预算' }}
+              </button>
+              <button
+                type="button"
+                class="anx-btn anx-btn--ghost anx-btn--sm"
+                :disabled="busy"
+                @click="change(m)"
+              >
+                {{ m.enabled ? '停用' : '启用' }}
+              </button>
+              <span class="anx-push">
+                <button
+                  type="button"
+                  class="anx-btn anx-btn--danger-quiet anx-btn--sm"
+                  :disabled="busy"
+                  @click="change(m, true)"
+                >
+                  移除
+                </button>
+              </span>
+            </div>
+            <form v-if="editing === m.id" class="anx-stack-3" @submit.prevent="adjust(m)">
+              <div class="anx-field">
+                <label class="anx-field__label" :for="'budget-' + m.id">新预算（元）</label>
+                <input
+                  :id="'budget-' + m.id"
+                  class="anx-input"
+                  required
+                  type="number"
+                  step="0.0001"
+                  min="0"
+                  max="100000"
+                  v-model.number="limit"
+                />
+              </div>
+              <div class="anx-form-actions">
+                <button type="submit" class="anx-btn anx-btn--ghost anx-btn--sm" :disabled="busy">
+                  保存预算
+                </button>
+              </div>
+            </form>
+          </article>
+          <p class="anx-t-muted anx-t-sm">
+            进入「项目仓库 → 查看代码 → 代码问答」选择模型。停用后不再接受新的推理请求。
+          </p>
         </div>
-        <p v-if="remote" class="warn">外部端点。获取列表会向该地址发送凭证，不会发送源码。</p>
-        <div class="choices" v-if="policy">
-          <button type="button" :aria-pressed="!credential" @click="credential = ''">免密或新密钥</button
-          ><button
-            v-for="c in policy.credentials.filter((x) => x.enabled && x.endpoint === url)"
-            :key="c.id"
-            type="button"
-            :aria-pressed="credential === c.id"
-            @click="credential = c.id"
-          >
-            {{ c.name }}
-          </button>
+      </PanelBlock>
+
+      <form class="anx-panel" @submit.prevent="save" autocomplete="off">
+        <div class="anx-panel__head">
+          <div>
+            <h2>添加兼容服务</h2>
+          </div>
         </div>
-        <label v-if="!credential"
-          >API Key（可选）<input
-            class="anx-input"
-            autocomplete="new-password"
-            type="password"
+        <div class="anx-panel__body anx-stack-4">
+          <p class="anx-t-muted anx-t-sm">服务地址由部署者配置。切换地址会清空当前密钥。</p>
+          <div class="anx-row-2 anx-wrap">
+            <button
+              type="button"
+              :disabled="busy"
+              v-for="e in endpoints"
+              :key="e.url"
+              class="anx-btn anx-btn--sm choice-btn"
+              :class="e.url === url ? 'anx-btn--primary' : 'anx-btn--ghost'"
+              :aria-pressed="e.url === url"
+              @click="url = e.url"
+            >
+              {{ e.local ? '本地' : '外部' }} · {{ e.url }}
+            </button>
+          </div>
+          <AlertBox v-if="remote" tone="warn" text="外部端点。获取列表会向该地址发送凭证，不会发送源码。" />
+          <div class="anx-row-2 anx-wrap" v-if="policy">
+            <button
+              type="button"
+              class="anx-btn anx-btn--sm choice-btn"
+              :class="!credential ? 'anx-btn--primary' : 'anx-btn--ghost'"
+              :aria-pressed="!credential"
+              @click="credential = ''"
+            >
+              免密或新密钥
+            </button>
+            <button
+              v-for="c in policy.credentials.filter((x) => x.enabled && x.endpoint === url)"
+              :key="c.id"
+              type="button"
+              class="anx-btn anx-btn--sm choice-btn"
+              :class="credential === c.id ? 'anx-btn--primary' : 'anx-btn--ghost'"
+              :aria-pressed="credential === c.id"
+              @click="credential = c.id"
+            >
+              {{ c.name }}
+            </button>
+          </div>
+          <FieldInput
+            v-if="!credential"
             v-model="key"
+            label="API Key（可选）"
+            type="password"
+            autocomplete="new-password"
             :disabled="busy"
             placeholder="只写入，不回显"
-        /></label>
-        <button type="button" class="secondary" :disabled="busy || !url" @click="discover">
-          测试连接并获取模型
-        </button>
-        <label
-          >模型标识<input
-            class="anx-input"
-            v-model.trim="model"
-            required
-            placeholder="例如 qwen-local"
-            maxlength="128"
-            list="available-models"
-        /></label>
-        <datalist id="available-models"><option v-for="id in choices" :key="id" :value="id" /></datalist>
-        <div class="rates">
-          <label
-            >输入单价<input
+          />
+          <div>
+            <button
+              type="button"
+              class="anx-btn anx-btn--ghost"
+              :disabled="busy || !url"
+              @click="discover"
+            >
+              测试连接并获取模型
+            </button>
+          </div>
+          <div class="anx-field">
+            <label class="anx-field__label" for="model-id">模型标识</label>
+            <input
+              id="model-id"
+              class="anx-input"
+              v-model.trim="model"
+              required
+              placeholder="例如 qwen-local"
+              maxlength="128"
+              list="available-models"
+            />
+            <datalist id="available-models">
+              <option v-for="id in choices" :key="id" :value="id" />
+            </datalist>
+          </div>
+          <div class="rates">
+            <div class="anx-field">
+              <label class="anx-field__label" for="model-input-price">输入单价</label>
+              <input
+                id="model-input-price"
+                required
+                type="number"
+                min="0"
+                max="100000"
+                step="0.0001"
+                class="anx-input"
+                v-model.number="input"
+              />
+            </div>
+            <div class="anx-field">
+              <label class="anx-field__label" for="model-output-price">输出单价</label>
+              <input
+                id="model-output-price"
+                required
+                type="number"
+                min="0"
+                max="100000"
+                step="0.0001"
+                class="anx-input"
+                v-model.number="output"
+              />
+            </div>
+          </div>
+          <div class="anx-field">
+            <label class="anx-field__label" for="model-budget">累计预算（元）</label>
+            <input
+              id="model-budget"
               required
               type="number"
               min="0"
               max="100000"
               step="0.0001"
               class="anx-input"
-              v-model.number="input"
-          /></label>
-          <label
-            >输出单价<input
-              required
-              type="number"
-              min="0"
-              max="100000"
-              step="0.0001"
-              class="anx-input"
-              v-model.number="output"
-          /></label>
+              v-model.number="budget"
+            />
+          </div>
+          <p class="anx-t-muted anx-t-xs">
+            单价单位为元 / 百万 Token。本地免费可填 0，计费端点请按实际价格填写。金额仅为本地估算。
+          </p>
+          <div class="anx-form-actions">
+            <button
+              type="submit"
+              class="anx-btn anx-btn--primary anx-btn--block"
+              :disabled="busy || !url || !model"
+            >
+              <span v-if="busy" class="anx-btn__spinner" aria-hidden="true"></span>保存模型
+            </button>
+          </div>
         </div>
-        <label
-          >累计预算（元）<input
-            required
-            type="number"
-            min="0"
-            max="100000"
-            step="0.0001"
-            class="anx-input"
-            v-model.number="budget"
-        /></label>
-        <small>单价单位为元 / 百万 Token。本地免费可填 0，计费端点请按实际价格填写。金额仅为本地估算。</small>
-
-        <button class="anx-btn primary" :disabled="busy || !url || !model">保存模型</button>
       </form>
     </div>
   </div>
 </template>
 <style scoped>
 .controls {
-  flex-wrap: wrap;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
-.controls button[aria-pressed='true'] {
-  color: var(--purple-text);
-  border-color: currentColor;
+.models-tabs {
+  flex: 1;
+  min-width: 0;
 }
-.models {
-  grid-template-columns: minmax(0, 1fr) minmax(340px, 1fr);
-  align-items: start;
+.controls > .anx-btn {
+  flex: none;
 }
-article {
+.model-item {
+  padding-top: 16px;
   border-top: 1px solid var(--border);
-  padding: 16px 0;
-  gap: 8px;
 }
-progress {
+.model-item:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+.endpoint-tag {
+  align-self: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.budget-progress {
   width: 100%;
   height: 8px;
+  accent-color: var(--acid);
+}
+.choice-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .rates {
   display: grid;
   gap: 12px;
   grid-template-columns: 1fr 1fr;
 }
-label {
-  min-width: 0;
-}
-[role='alert'] {
-  color: var(--danger);
-}
-@media (max-width: 840px) {
-  .models {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 540px) {
+  .controls {
+    flex-wrap: wrap;
+  }
+  .models-tabs {
+    flex-basis: 100%;
+  }
+  .rates {
+    grid-template-columns: 1fr;
   }
 }
 </style>
