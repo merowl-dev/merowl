@@ -41,12 +41,17 @@ export function startIssueAutomation(pool: Pool) {
         useKnowledge: bot.permissions.knowledge,
         automatic: true,
       }
-      const row = await ai.preview(scope, input, keywords(question), (m, rows, knowledge) => {
+      const row = await ai.preview(scope, input, keywords(question), (m, rows, knowledge, reviewer) => {
         if (!approved(m.endpoint).local) throw Error('LOCAL_ONLY')
+        if (reviewer && !approved(reviewer.endpoint).local) throw Error('LOCAL_ONLY')
         const items = evidence(rows)
         for (;;) {
           try {
             const q = phaseQuote('plan', question, items, m, undefined, knowledge)
+            const limitRates =
+              reviewer && reviewer.input !== undefined && reviewer.output !== undefined
+                ? { input: reviewer.input, output: reviewer.output }
+                : m
             return {
               ...q,
               context: {
@@ -54,7 +59,7 @@ export function startIssueAutomation(pool: Pool) {
                 automatic: true,
                 model: m.model,
                 endpoint: m.endpoint,
-                limit: totalLimit(q.reserved, m),
+                limit: totalLimit(q.reserved, limitRates),
               },
             }
           } catch (e) {

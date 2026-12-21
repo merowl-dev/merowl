@@ -668,9 +668,14 @@ export async function authRoutes(app: FastifyInstance) {
   app.post(analyses + '/estimate', async (req) => {
     const s = await askScope(req),
       input = parse(contract.issueInput, req.body)
-    return ai.preview(s, input, keywords(input.question), (m, rows, knowledge) => {
+    return ai.preview(s, input, keywords(input.question), (m, rows, knowledge, reviewer) => {
       const endpoint = endpoints().find((e) => e.url === m.endpoint)
       if (!endpoint || (!endpoint.local && input.automatic)) throw new Problem(403, 'POLICY_DENIED')
+      if (reviewer) {
+        const reviewEndpoint = endpoints().find((e) => e.url === reviewer.endpoint)
+        if (!reviewEndpoint || (!reviewEndpoint.local && input.automatic))
+          throw new Problem(403, 'POLICY_DENIED')
+      }
       const items = evidence(rows)
       // 确认页只显示实际将发给模型的片段。
       while (
@@ -698,6 +703,10 @@ export async function authRoutes(app: FastifyInstance) {
           else throw new Problem(422, 'CONTEXT_LIMIT')
         }
       }
+      const limitRates =
+        reviewer && reviewer.input !== undefined && reviewer.output !== undefined
+          ? { input: reviewer.input, output: reviewer.output }
+          : m
       return {
         ...quote,
         context: {
@@ -705,7 +714,7 @@ export async function authRoutes(app: FastifyInstance) {
           automatic: input.automatic,
           model: m.model,
           endpoint: m.endpoint,
-          limit: totalLimit(quote.reserved, m),
+          limit: totalLimit(quote.reserved, limitRates),
         },
       }
     })

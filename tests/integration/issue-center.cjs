@@ -1,7 +1,15 @@
 const assert = require('node:assert/strict')
-const { randomUUID } = require('node:crypto')
+const { randomUUID, randomBytes } = require('node:crypto')
+const { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
 module.exports = async ({ client, call, get, base, repoId, session, store, remote, indexed, headers }) => {
   const original = process.env.MEROWL_AI_ENDPOINTS
+  const originalKey = process.env.MEROWL_AI_KEY_FILE
+  const keyDir = mkdtempSync(join(tmpdir(), 'merowl-review-')),
+    keyFile = join(keyDir, 'ai-key')
+  writeFileSync(keyFile, randomBytes(32).toString('hex'), { mode: 0o600 })
+  process.env.MEROWL_AI_KEY_FILE = keyFile
   const endpoint = 'http://127.0.0.1:11434/v1'
   process.env.MEROWL_AI_ENDPOINTS = endpoint
   try {
@@ -39,6 +47,42 @@ module.exports = async ({ client, call, get, base, repoId, session, store, remot
         [repoId, id],
       )
     await route(model.json().id)
+    assert.equal((await quote()).statusCode, 409)
+    await route(review.json().id)
+    const free = await quote()
+    assert.equal(free.statusCode, 200, free.body)
+    assert.equal(free.json().context.reviewer.model, 'independent-fixture')
+    assert.equal(free.json().context.reviewer.input, '0')
+    const priced = await call(
+      'POST',
+      base + '/models',
+      {
+        endpoint,
+        model: 'priced-review-fixture',
+        input: 2,
+        output: 3,
+        budget: 10,
+        key: 'fixture-review-key',
+      },
+      session,
+    )
+    assert.equal(priced.statusCode, 201, priced.body)
+    await route(priced.json().id)
+    const pricedQuote = await quote()
+    assert.equal(pricedQuote.statusCode, 200, pricedQuote.body)
+    assert.equal(pricedQuote.json().context.reviewer.input, '2')
+    assert.equal(pricedQuote.json().context.reviewer.output, '3')
+    assert.ok(Number(pricedQuote.json().context.limit) > Number(pricedQuote.json().reserved))
+    const listed = await (await get(base + '/models', session)).json()
+    const credentialId = listed.items.find((m) => m.id === priced.json().id)?.credentialId
+    assert.ok(credentialId)
+    const disabled = await call(
+      'PATCH',
+      base + '/ai/credentials/' + credentialId,
+      { version: 1, enabled: false },
+      session,
+    )
+    assert.equal(disabled.statusCode, 204, disabled.body)
     assert.equal((await quote()).statusCode, 409)
     await route(review.json().id)
     const extra = await call(
@@ -200,5 +244,9 @@ module.exports = async ({ client, call, get, base, repoId, session, store, remot
   } finally {
     if (original === undefined) delete process.env.MEROWL_AI_ENDPOINTS
     else process.env.MEROWL_AI_ENDPOINTS = original
+    if (originalKey === undefined) delete process.env.MEROWL_AI_KEY_FILE
+    else process.env.MEROWL_AI_KEY_FILE = originalKey
+    unlinkSync(keyFile)
+    rmdirSync(keyDir)
   }
 }

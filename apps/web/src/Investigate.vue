@@ -101,7 +101,7 @@ const problem: Record<string, string> = {
   BOT_CHANGED: '机器人配置已失效，请刷新后重新预览。',
   BOT_DENIED: '当前机器人无此任务、资料或模型权限。',
   CONTEXT_LIMIT: '机器人提示和材料过长，请缩短后重新预览。',
-  REVIEW_MODEL_DENIED: '复核模型须为不同的本地零费率模型且无需凭证。',
+  REVIEW_MODEL_DENIED: '复核模型须与主分析模型不同且已启用。',
   BINDING_CHANGED: '仓库任务绑定已变化，请刷新后重新选择模型。',
   CREDENTIAL_CHANGED: '凭证已停用或轮换，请刷新并重新预览。',
   MODEL_DISABLED: '模型不可用。',

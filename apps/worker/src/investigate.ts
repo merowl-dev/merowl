@@ -50,13 +50,20 @@ export function needsRefinement(
 ) {
   return phase === 'plan' && adaptive && complete === 0 && hasEvidence
 }
+export function reviewRates<T extends { input: string; output: string }>(
+  run: T,
+  reviewer?: { input?: string; output?: string },
+) {
+  return reviewer ? { ...run, input: reviewer.input ?? '0', output: reviewer.output ?? '0' } : run
+}
+
 export async function investigate(source: Source, run: Run, plan: Plan, refine = false) {
   const s = run.scope,
     snapshot = s.snapshotId
   const trace: string[] = [...(run.context?.trace ?? [])]
   const phase = refine ? 'refine' : 'report'
   const reviewer = !refine ? run.context?.reviewer : undefined
-  const rates = reviewer ? { ...run, input: '0', output: '0' } : run
+  const rates = reviewRates(run, reviewer)
   if (run.issueTask)
     trace.push(
       refine

@@ -19,6 +19,6 @@ export const tasks: Record<Task, string> = {
   extract: '单项提取',
   batch: '批量提取',
   issue: 'Issue 排查',
-  issue_review: 'Issue 独立复核（本地零费率）',
+  issue_review: 'Issue 独立复核',
   pr: 'PR（预留）',
 }

@@ -42,6 +42,8 @@ export type InvestigationContext = {
     model: string
     endpoint: string
     primary: string
+    input?: string
+    output?: string
     credentialVersion: number
     version: number
   }
@@ -156,19 +158,14 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
     ).rows[0]
     if (!route) return
     const target = await model(c, s, route.model_id, 'issue_review')
-    if (
-      target.id === primary ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(new URL(target.endpoint).hostname) ||
-      Number(target.input) ||
-      Number(target.output) ||
-      target.credentialId
-    )
-      throw new Fail(409, 'REVIEW_MODEL_DENIED')
+    if (target.id === primary) throw new Fail(409, 'REVIEW_MODEL_DENIED')
     return {
       id: target.id,
       model: target.model,
       endpoint: target.endpoint,
       primary,
+      input: target.input,
+      output: target.output,
       credentialVersion: target.credentialVersion ?? 1,
       version: route.version,
     }
@@ -588,6 +585,7 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
         m: AIModel,
         rows: Snippet[],
         rules: Rule[],
+        reviewer?: InvestigationContext['reviewer'],
       ) => {
         estimate: number
         ceiling: number
@@ -660,10 +658,11 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
             Fail,
           )
         m.issueTask = !!issue
-        const quote = price(m, usable, rules)
+        const reviewer = issue ? await reviewRoute(c, s, m.id) : undefined
+        const quote = price(m, usable, rules, reviewer)
         if (quote.context && issue) {
           quote.context.issue = issue
-          quote.context.reviewer = await reviewRoute(c, s, m.id)
+          quote.context.reviewer = reviewer
           quote.context.adaptive =
             !!input.automatic &&
             !Number(m.input) &&
