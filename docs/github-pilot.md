@@ -17,7 +17,7 @@
 
 ## 配置 GitHub App
 
-在「GitHub 接入 → App 配置引导」核对地址。为组织安装时请从有管理权限的组织开发者设置注册。选择测试仓库所需的最小权限，先使用 Metadata 与 Issues 读取。订阅 PR 事件时另核对 Pull requests 权限。按[授权指南](bot-operations.md)配置用户授权回调与 JSON Webhook，生产使用可从 GitHub 访问的 HTTPS 地址。本机回环地址无法接收公网投递。
+在「GitHub 接入 → App 配置引导」核对地址。为组织安装时请从有管理权限的组织开发者设置注册。选择测试仓库所需的最小权限，先使用 Metadata 与 Issues 读取。订阅 PR 事件时另核对 Pull requests 权限。按[授权指南](bot-operations.md)配置用户授权回调与 JSON Webhook，生产使用可从 GitHub 访问的 HTTPS 地址。本机回环地址无法接收公网投递。用户级实例可直接接收回调，见[服务器直收](webhook-bt.md)与[部署指南](deploy-user.md)；旧 SSH 隧道只用于本地隔离试点。
 
 | 进程 | 环境变量 |
 | --- | --- |
@@ -25,7 +25,7 @@
 | API | MEROWL_ORIGIN、MEROWL_GITHUB_APP_SLUG、MEROWL_GITHUB_CLIENT_SECRET_FILE、MEROWL_GITHUB_WEBHOOK_SECRET_FILE |
 | Worker | MEROWL_GITHUB_PRIVATE_KEY_FILE，指向 App 生成的 RSA 私钥文件 |
 
-所有密钥在对应服务端使用只读文件。若使用 Compose，需额外映射环境变量与对应只读文件。不要将凭证写入 Git、聊天、截图或前端。注册后，仅安装到选定测试仓库。在「机器人管理」绑定对应 GitHub 来源，选择「GitHub App」，填写相同 owner/repository 与安装 ID。完成用户授权后，由核验管理员选择「使用安装令牌同步」。不要求管理员复制令牌。
+所有密钥在对应服务端使用只读文件。用户级部署把配置放在 `data/github/app.env` 与同目录的 600 权限密钥文件，由 `service.sh` 导出上述变量；若使用 Compose，需额外映射环境变量与对应只读文件。不要将凭证写入 Git、聊天、截图或前端。注册后，仅安装到选定测试仓库。在「机器人管理」绑定对应 GitHub 来源，选择「GitHub App」，填写相同 owner/repository 与安装 ID。完成用户授权后，由核验管理员选择「使用安装令牌同步」。不要求管理员复制令牌。
 
 安装令牌可用于 Issue 同步和公开源码索引，指定单一仓库及 issues:read。系统仅在 Worker 内存缓存，提前一分钟按需刷新，401 仅重试一次。授权记录、应用、仓库稳定 ID 或管理员权限不匹配时失败关闭，不自动改为免密同步。也可选择匿名索引。私有仓库尚未支持。[Issue 中心](issue-center.md)说明审批和写入条件。
 

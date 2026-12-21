@@ -11,6 +11,31 @@ assert.deepEqual(format.match(/\$[a-z_0-9]+/gi), [
   '$status',
   '$body_bytes_sent',
 ])
+const direct = read('deploy/webhook-bt-direct.conf')
+assert.match(direct, /location = \/api\/v1\/github\/webhook\s*\{/)
+assert.match(direct, /if \(\$scheme != https\) \{ return 404; \}/)
+assert.match(direct, /if \(\$request_method != POST\) \{ return 404; \}/)
+assert.match(direct, /if \(\$request_uri != \/api\/v1\/github\/webhook\) \{ return 404; \}/)
+assert.match(direct, /client_max_body_size 256k;/)
+assert.match(direct, /proxy_pass http:\/\/127\.0\.0\.1:18081;/)
+assert.match(direct, /location \/ \{ return 404; \}/)
+for (const header of ['Content-Type', 'X-GitHub-Event', 'X-GitHub-Delivery', 'X-Hub-Signature-256'])
+  assert.match(
+    direct,
+    new RegExp('proxy_set_header ' + header + ' \\$http_' + header.toLowerCase().replaceAll('-', '_') + ';'),
+  )
+const service = read('deploy/service.sh')
+assert.match(service, /export MEROWL_GITHUB_ALLOW_ISSUE_WRITES=0/)
+assert.match(service, /MEROWL_GITHUB_WEBHOOK_SECRET_FILE="\$gh\/webhook-secret"/)
+assert.match(service, /MEROWL_GITHUB_PRIVATE_KEY_FILE="\$gh\/private-key\.pem"/)
+assert.match(service, /MEROWL_AI_ALLOW_REMOTE/)
+const restore = read('deploy/restore-user.sh')
+for (const pattern of [
+  /pg_restore -l/,
+  /--no-owner --no-privileges --role=merowl_app --exit-on-error/,
+  /DROP DATABASE IF EXISTS/,
+  /--rollback/,
+]) assert.match(restore, pattern)
 const docker = read('Dockerfile').split('RUN pnpm install')[0]
 const inputs = docker
   .split('\n')
