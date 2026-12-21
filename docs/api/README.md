@@ -214,3 +214,11 @@ questions/estimate 新增可选 mode。knowledge 附带已确认规则，extract
 ## M3-01 GitHub 公开试点
 
 新增 workspace 下的 github、github/connect、repositories/{repoId}/github/issues、issues/{number} 与 issues/sync。两类同步命令携带 Idempotency-Key。普通 Webhook 只在持久登记后应答，安装撤权即时生效。见 [OpenAPI](openapi.yaml)。
+
+## M3-02 Issue 中心
+
+仓库级 GET `issues/cases` 返回本人最近 100 份审批记录。POST `issues/cases/{id}` 传 version 与 submit、approve、reject、publish 或 verify。verify 仅限结果未知至少 10 分钟的记录，需传 note，允许来源变更后登记实际结果，不触发远端操作。版本不匹配或状态不允许返回 409。批准与发布是两次独立命令。索引支持 installation，分析报价支持 issue.number 与 issue.updatedAt，见 [OpenAPI](openapi.yaml)。
+
+### 第四批审批分派
+
+GET issues/cases 同时提供 reviewers 和当前用户可见的审批项。submit 可选 reviewer 用户 UUID，省略时自审。assigned 表示当前用户是指定审批人，mine 表示本人报告。非指定用户批准返回 403，无效审批人返回 422。作者可退回后重新提交。没有新增平台写入。

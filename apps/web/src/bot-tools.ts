@@ -13,7 +13,17 @@ export function portable(b: BotConfig): Portable {
   const { ask, analysis, knowledge } = b.permissions
   return {
     format: 'merowl.bot/1',
-    config: { avatar, role, duties, prompt, tone, rules, ask, analysis, knowledge },
+    config: {
+      avatar,
+      role,
+      duties,
+      prompt,
+      tone,
+      rules: { ...rules, autoIssue: false },
+      ask,
+      analysis,
+      knowledge,
+    },
   }
 }
 export function applyTemplate(source: Portable, blank: BotConfig): BotConfig {
@@ -26,7 +36,7 @@ export function applyTemplate(source: Portable, blank: BotConfig): BotConfig {
     duties,
     prompt,
     tone,
-    rules,
+    rules: { ...rules, autoIssue: false },
     enabled: false,
     mode: 'observe',
     repoIds: [],

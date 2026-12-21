@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { randomUUID, createHash } = require('node:crypto')
 const { runGithub } = require('../../apps/worker/dist/github-jobs.js')
 const { scanGithub } = require('../../apps/worker/dist/github.js')
-module.exports = async ({ call, get, base, session, projectId, workspaceId, store }) => {
+module.exports = async ({ client, call, get, base, session, projectId, workspaceId, store }) => {
   const saved = process.env.MEROWL_GITHUB_REPOSITORIES
   process.env.MEROWL_GITHUB_REPOSITORIES = JSON.stringify([
     { workspaceId, remoteId: '333', fullName: 'example/demo' },
@@ -31,7 +31,9 @@ module.exports = async ({ call, get, base, session, projectId, workspaceId, stor
     const { repoId, taskId } = linked.json()
     const claim = await store.repositories.claim(taskId)
     assert.equal(claim.github.remoteId, '333')
-    const text = Buffer.from('export function read(){return 1}\n')
+    const text = Buffer.from(
+      'export function read(){\n' + '  // context\n'.repeat(12) + '  return 1\n}\nconst unrelated=42\n',
+    )
     const blob = createHash('sha1')
       .update('blob ' + text.length + '\0')
       .update(text)
@@ -116,6 +118,18 @@ module.exports = async ({ call, get, base, session, projectId, workspaceId, stor
     await runGithub(store.github, transport)
     assert.equal((await dashboard()).jobs[0].failure, 'RATE_LIMIT')
     assert.equal((await get(endpoint, session)).json().items.length, 1)
+    await require('./issue-center.cjs')({
+      client,
+      call,
+      get,
+      base,
+      repoId,
+      session,
+      store,
+      remote,
+      indexed,
+      headers,
+    })
     assert.equal(
       (await call('DELETE', base + '/repositories/' + repoId, undefined, session, { 'if-match': '"1"' }))
         .statusCode,

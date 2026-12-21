@@ -226,7 +226,7 @@ test('使用隔离空库验证首次设置、会话、授权和撤销', async (t
     assert.equal((await call('DELETE', target, undefined, f, { 'if-match': '"2"' })).statusCode, 412)
     await require('./snapshots.cjs')({store:testStore.repositories,call,get,target,session:f,claim,client})
     assert.equal((await get(target, f)).statusCode, 404)
-    await require('./github.cjs')({call,get,base,session:f,projectId,workspaceId,store:testStore})
+    await require('./github.cjs')({client,call,get,base,session:f,projectId,workspaceId,store:testStore})
   } finally {
     await testStore.close()
   }

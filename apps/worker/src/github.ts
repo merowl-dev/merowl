@@ -1,3 +1,4 @@
+import { archive } from './archive'
 import { sign, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
@@ -19,7 +20,11 @@ const bad = (message: string): never => {
 const url = 'https://api.github.com'
 const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
 const id = z.number().positive().int().safe()
-export function tokenManager(transport: typeof fetch = fetch, now: () => number = Date.now) {
+export function tokenManager(
+  transport: typeof fetch = fetch,
+  now: () => number = Date.now,
+  access: 'read' | 'write' = 'read',
+) {
   const cache = new Map<string, Credentials>(),
     pending = new Map<string, Promise<Credentials>>()
   const key = (g: Grant, r: Remote) => [g.appId, g.installation, g.grantId, r.remoteId].join(':')
@@ -51,7 +56,7 @@ export function tokenManager(transport: typeof fetch = fetch, now: () => number 
       redirect: 'error',
       signal: AbortSignal.timeout(12000),
       headers: { ...headers, 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt },
-      body: JSON.stringify({ repository_ids: [Number(r.remoteId)], permissions: { issues: 'read' } }),
+      body: JSON.stringify({ repository_ids: [Number(r.remoteId)], permissions: { issues: access } }),
     })
     if (!resp.ok) return bad('TOKEN_DENIED')
     const d = z
@@ -66,8 +71,8 @@ export function tokenManager(transport: typeof fetch = fetch, now: () => number 
     if (
       !Number.isFinite(expires) ||
       expires <= now() + 60000 ||
-      d.permissions.issues !== 'read' ||
-      Object.values(d.permissions).some((p) => p !== 'read') ||
+      d.permissions.issues !== access ||
+      Object.entries(d.permissions).some(([k, p]) => k !== 'issues' && p !== 'read') ||
       (d.repositories && (d.repositories.length !== 1 || String(d.repositories[0]?.id) !== r.remoteId))
     )
       return bad('TOKEN_SCOPE')
@@ -147,6 +152,22 @@ export function githubReader(
   return {
     get,
     verify,
+    async download(sha: string, files: { path: string; oid: string }[], sizes: Map<string, number>) {
+      if (!grant) return bad('SOURCE_DENIED')
+      const cred = await manager.get(grant, remote)
+      const response = await transport(path + '/zipball/' + sha, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(12000),
+        headers: { ...headers, Authorization: 'Bearer ' + cred.token },
+      })
+      const location = response.headers.get('location')
+      if (response.status !== 302 || !location) return bad('ARCHIVE_DENIED')
+      try {
+        return await archive(location, remote.fullName, sha, files, sizes, transport)
+      } catch {
+        return bad('ARCHIVE_INVALID')
+      }
+    },
     metrics: () => ({ remaining, expires }),
     async issues(check: () => Promise<boolean>) {
       await verify()
@@ -198,8 +219,9 @@ export async function scanGithub(
   ref: string,
   ctx?: Context,
   transport: typeof fetch = fetch,
+  grant?: Grant,
 ) {
-  const reader = githubReader(remote, undefined, transport)
+  const reader = githubReader(remote, grant, transport)
   await reader.verify()
   const target = z
     .object({
@@ -245,14 +267,22 @@ export async function scanGithub(
     }
   }
   if (!ctx) return { commit: target.sha, files }
+  let bundle: Map<string, Buffer> | undefined
   const read = async (ids: string[], sizeOnly: boolean) => {
     if (sizeOnly) return Buffer.from(ids.map((i) => sizes.get(i)).join('\n') + '\n')
+    if (grant && !bundle && files.length > 12) {
+      if (!(await ctx.check())) bad('SOURCE_DENIED')
+      bundle = await reader.download(target.sha, files, sizes)
+    }
     const result: Buffer[] = []
     for (const sha of ids) {
       if (!(await ctx.check())) bad('SOURCE_DENIED')
-      const blob = z
-        .object({ sha: oid, content: z.string().max(400000), encoding: z.literal('base64') })
-        .parse((await reader.get('/git/blobs/' + sha)).data)
+      const cached = bundle?.get(sha)
+      const blob = cached
+        ? { sha, content: cached.toString('base64') }
+        : z
+            .object({ sha: oid, content: z.string().max(400000), encoding: z.literal('base64') })
+            .parse((await reader.get('/git/blobs/' + sha)).data)
       const bytes = Buffer.from(blob.content, 'base64')
       const header = 'blob ' + bytes.length + '\0'
       if (

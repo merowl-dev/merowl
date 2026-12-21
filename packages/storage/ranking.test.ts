@@ -41,3 +41,11 @@ test('冲突链上任一未决组合均需阻断', () => {
   expect(pairs).toHaveLength(2)
   expect(conflicts([a, b, c], pairs.slice(0, 1))).toHaveLength(1)
 })
+
+test('已确认纠正优先于相关普通条目，但无关问题不召回', () => {
+  const corrected = { ...entry('z', '库存释放'), corrected: true }
+  const results = rankKnowledge([a, corrected], '订单超时库存释放')
+  expect(results[0]?.id).toBe('z')
+  expect(results[0]?.channels).toContain('已确认纠正')
+  expect(rankKnowledge([corrected], 'unrelated')).toEqual([])
+})

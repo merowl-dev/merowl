@@ -1,3 +1,5 @@
+import { startIssueAutomation } from './issue-auto'
+import { startPublication } from './issue-publication'
 import { startGithub } from './github-jobs'
 import { startQuestions } from './questions'
 import { startIndexer } from './indexer'
@@ -30,6 +32,8 @@ async function start() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL })
   const db = drizzle(pool)
   await pool.query('SELECT 1 FROM probe_receipts LIMIT 0')
+  const stopAutomation = startIssueAutomation(pool)
+  const stopPublication = startPublication(pool)
   const closeGithub = startGithub(pool)
   const closeQuestions = startQuestions(pool, connection)
   const closeIndexer = startIndexer(pool, connection)
@@ -44,6 +48,8 @@ async function start() {
   worker.on('error', () => console.error('队列连接异常'))
   worker.on('failed', (job) => console.error('探针任务失败', job?.id))
   const stop = async () => {
+    await stopAutomation()
+    await stopPublication()
     await closeGithub()
     await closeQuestions()
     await closeIndexer()

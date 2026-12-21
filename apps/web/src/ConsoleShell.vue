@@ -7,6 +7,7 @@ import Icon from './design/vue/ui/Icon.vue'
 import OverlayHost from './design/vue/overlay/OverlayHost.vue'
 import { closeAllOverlays, overlayState } from './design/vue/overlay/manager'
 import Models from './Models.vue'
+import IssueHub from './IssueHub.vue'
 import GithubHub from './GithubHub.vue'
 import Bots from './Bots.vue'
 import KnowledgeHub from './KnowledgeHub.vue'
@@ -38,6 +39,7 @@ const pages = {
   knowledge: '知识中心',
   bots: '机器人管理',
   github: 'GitHub 接入',
+  issues: 'Issue 中心',
   diagnostics: '实例诊断',
   security: '账号安全',
 }
@@ -211,6 +213,14 @@ const sourceUrl = sourceOffer(import.meta.env.VITE_MEROWL_SOURCE_URL)
         >
           <Icon name="globe" />GitHub 接入
         </button>
+        <button
+          v-if="permissions.includes('repository.connect')"
+          class="anx-sidenav__item"
+          :aria-current="page === 'issues' ? 'page' : undefined"
+          @click="navigate('issues')"
+        >
+          <Icon name="list" />Issue 中心
+        </button>
         <span class="anx-sidenav__label groupTitle">管理</span>
         <button
           v-if="permissions.includes('credential.manage')"
@@ -310,6 +320,14 @@ const sourceUrl = sourceOffer(import.meta.env.VITE_MEROWL_SOURCE_URL)
           v-if="workspace && page === 'models' && permissions.includes('credential.manage')"
           :space="workspace.id"
           :key="workspace.id"
+          @error="(e) => emit('error', e)"
+        />
+        <IssueHub
+          v-if="workspace && page === 'issues' && permissions.includes('repository.connect')"
+          :key="workspace.id"
+          :space="workspace.id"
+          @open="openCode"
+          @github="navigate('github')"
           @error="(e) => emit('error', e)"
         />
         <GithubHub

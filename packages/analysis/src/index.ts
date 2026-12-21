@@ -1,4 +1,5 @@
 import { Parser, Language, type Node } from 'web-tree-sitter'
+import { accumulation } from './flow'
 import { extname } from 'node:path'
 
 export const indexVersion = 'treesitter-0.25.10-grammars-0.1.13-r2'
@@ -175,6 +176,25 @@ export async function analyze(language: string, source: string) {
         }
       }
       return { symbols, status: root.hasError || stack.length ? 'partial' : 'parsed' }
+    } finally {
+      tree.delete()
+    }
+  } finally {
+    parser.delete()
+  }
+}
+
+export async function branchFacts(path: string, excerpt: string, line: number) {
+  const language = languageFor(path)
+  if (!['javascript', 'typescript', 'tsx'].includes(language) || Buffer.byteLength(excerpt) > 2600) return
+  const lang = await grammar(language)
+  const parser = new Parser()
+  try {
+    parser.setLanguage(lang)
+    const tree = parser.parse(excerpt)
+    if (!tree) return
+    try {
+      if (!tree.rootNode.hasError) return accumulation(tree.rootNode, line)
     } finally {
       tree.delete()
     }

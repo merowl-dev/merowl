@@ -123,7 +123,7 @@ module.exports = async ({ call, get, root, session, bot, repoId, data, db }) => 
   }
   const payload = {
     action: 'opened',
-    issue: { title: '库存问题', labels: [{ name: 'bug' }] },
+    issue: { number: 42, title: '库存问题', labels: [{ name: 'bug' }] },
     installation: { id: 1122 },
     repository: { id: 222, full_name: 'example/demo' },
     sender: { type: 'User' },

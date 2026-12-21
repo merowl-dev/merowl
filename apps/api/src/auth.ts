@@ -316,8 +316,8 @@ export async function authRoutes(app: FastifyInstance) {
   app.post(repoBase + '/indexes', async (req, reply) => {
     const s = await codeScope(req)
     const key = parse(z.string().uuid(), req.headers['idempotency-key'])
-    const { ref } = parse(contract.indexRequest, req.body)
-    const job = await code.reindex(s, key, ref)
+    const { ref, installation } = parse(contract.indexRequest, req.body)
+    const job = await code.reindex(s, key, ref, installation)
     return reply
       .header(
         'Location',
@@ -402,6 +402,14 @@ export async function authRoutes(app: FastifyInstance) {
       n = parse(z.object({ number: z.coerce.number().int().min(1).max(2147483647) }), req.params)
     return (await store.github.issues(s, s.repoId, s.keys, n.number))[0]
   })
+  app.get(repoBase + '/issues/cases', async (req) => ({
+    items: await store.cases.list(await codeScope(req)),
+    reviewers: await store.cases.reviewers(await codeScope(req)),
+    writes: process.env.MEROWL_GITHUB_ALLOW_ISSUE_WRITES === '1',
+  }))
+  app.post(repoBase + '/issues/cases/:id', async (req) =>
+    store.cases.change(await codeScope(req), aiId(req), parse(contract.decideIssue, req.body)),
+  )
   const githubPath = base + '/bots/:id/github'
   app.get(base + '/bot-templates', async (req) => ({ items: await ai.templates(await botScope(req)) }))
   app.post(base + '/bot-templates/validate', async (req) => {

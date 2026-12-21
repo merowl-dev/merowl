@@ -92,6 +92,20 @@
       "when": 1797638400012,
       "tag": "0012_github_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797638400013,
+      "tag": "0013_issue_center",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797638400014,
+      "tag": "0014_issue_auto",
+      "breakpoints": true
     }
   ]
 }

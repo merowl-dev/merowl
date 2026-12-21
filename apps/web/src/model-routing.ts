@@ -18,6 +18,6 @@ export const tasks: Record<Task, string> = {
   analysis: '问题分析',
   extract: '单项提取',
   batch: '批量提取',
-  issue: 'Issue（预留）',
+  issue: 'Issue 排查',
   pr: 'PR（预留）',
 }

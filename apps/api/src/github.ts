@@ -140,6 +140,7 @@ export async function signed(settings: Settings, body: Buffer, header: unknown) 
   return timingSafeEqual(createHmac('sha256', key).update(body).digest(), Buffer.from(header.slice(7), 'hex'))
 }
 const subject = z.object({
+  number: number.optional(),
   title: z.string(),
   labels: z.array(z.object({ name: z.string() })),
   pull_request: z.unknown().optional(),
@@ -173,6 +174,7 @@ export function githubEvent(type: string, body: Buffer) {
     fullName: data.repository.full_name,
     sample: {
       event: event.data,
+      number: item.number,
       title: item.title,
       labels: item.labels.map((x) => x.name),
       draft: item.draft ?? false,

@@ -221,9 +221,16 @@ module.exports = async function investigations({ call, get, path, session, db, m
   assert.equal((await lookup('重试')).total, 0)
   assert.equal((await library()).conflicts.length, 0)
   assert.equal((await library()).decisions.length, 3)
-  const vote = { rating: 'partial', note: '应添加边界用例', version: 1 }
+  const vote = { propose: true, rating: 'partial', note: '应添加边界用例', version: 1 }
   const pair = await Promise.all([send(url + '/feedback', vote), send(url + '/feedback', vote)])
   assert.deepEqual(pair.map((r) => r.statusCode).sort(), [201, 409])
+  const proposed = (await library()).questions.filter((q) => q.question.includes(vote.note))
+  assert.equal(proposed.length, 1)
+  assert.equal(proposed[0].status, 'pending')
+  assert.equal(
+    (await library()).entries.some((e) => e.body === vote.note),
+    false,
+  )
   assert.equal((await send(url + '/export', { version: 1 })).statusCode, 409)
   const zip = await send(url + '/export', { version: 2 })
   assert.equal(zip.statusCode, 200)
@@ -241,6 +248,7 @@ module.exports = async function investigations({ call, get, path, session, db, m
   assert.ok(!strFromU8(entries['references.json']).includes('excerpt'))
   assert.equal((await send(url + '/feedback', { ...vote, rating: 'confirmed', version: 2 })).statusCode, 201)
   assert.equal((await get(url, session)).json().reviews.length, 2)
+  assert.equal((await library()).questions.filter((q) => q.question.includes(vote.note)).length, 1)
   assert.equal(
     (await get(path + '/questions', session)).json().items.some((x) => x.id === row.id),
     false,

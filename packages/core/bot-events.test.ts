@@ -30,7 +30,6 @@ test('标签允许和关键词同时命中，排除优先且永不写平台', ()
     platformWrites: false,
   })
   for (const patch of [
-    { labels: ['bug', 'skip'] },
     { title: '未命中' },
     { labels: [] },
     { fromBot: true },
@@ -39,6 +38,16 @@ test('标签允许和关键词同时命中，排除优先且永不写平台', ()
     expect(eventPlan(bot, { ...event, ...patch }).matched).toBe(false)
   expect(eventPlan({ ...bot, enabled: false }, event).matched).toBe(false)
   expect(eventPlan({ ...bot, rules: undefined }, event).matched).toBe(false)
+})
+test('Issue 同时命中允许和排除标签时只报告排除原因，标签顺序不影响结果', () => {
+  expect(eventPlan(bot, event)).toMatchObject({ matched: true, reasons: [] })
+  for (const labels of [['bug', 'skip'], ['skip', 'bug']]) {
+    expect(eventPlan(bot, { ...event, labels })).toMatchObject({
+      matched: false,
+      reasons: ['命中排除标签'],
+      platformWrites: false,
+    })
+  }
 })
 test('仅 PR 过滤目标分支和草稿，模式限制动作预览', () => {
   const pr = { ...event, event: 'pull_request.opened', branch: 'main' }

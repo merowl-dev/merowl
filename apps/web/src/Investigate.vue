@@ -2,19 +2,42 @@
 import { botChoice } from './bot-choice'
 import { choicesFor, type ModelList } from './model-routing'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
-import type { CodeBody, Endpoint, Investigation, Model, Review, Round, RunItem } from '@merowl/contracts'
+import type {
+  GithubIssue,
+  CodeBody,
+  Endpoint,
+  Investigation,
+  Model,
+  Review,
+  Round,
+  RunItem,
+} from '@merowl/contracts'
 import { request, RequestError } from './session'
 import Icon from './design/vue/ui/Icon.vue'
 import { toast } from './design/vue/overlay/toast'
-const props = defineProps<{ api: string; file?: CodeBody; line: number; commit: string }>()
-const emit = defineEmits<{ open: [file: string, line: number, end: number]; error: [e: unknown] }>()
+const props = defineProps<{
+  api: string
+  ticket?: GithubIssue
+  file?: CodeBody
+  line: number
+  commit: string
+}>()
+const emit = defineEmits<{
+  open: [file: string, line: number, end: number]
+  error: [e: unknown]
+  changed: []
+}>()
 const base = props.api + '/analyses'
 const models = ref<Model[]>([]),
   endpoints = ref<Endpoint[]>([]),
   selected = ref(''),
   history = ref<RunItem[]>([])
 const useKnowledge = ref(true)
-const issue = ref(''),
+const issue = ref(
+    props.ticket
+      ? ('#' + props.ticket.number + ' ' + props.ticket.title + '\n' + props.ticket.body).slice(0, 800)
+      : '',
+  ),
   include = ref(!!props.file?.content),
   auto = ref(true),
   active = ref<Investigation>(),
@@ -27,6 +50,7 @@ const report = computed(() => round.value?.result)
 const version = computed(() => 1 + (active.value?.reviews.length ?? 0))
 const latest = computed(() => active.value?.reviews.at(-1))
 const pending = computed(() => round.value?.status === 'sending' || round.value?.status === 'queued')
+const propose = ref(false)
 const rating = ref<Review['rating']>(),
   note = ref('')
 const labels = { correct: '准确', partial: '部分正确', incorrect: '有误', confirmed: '确认根因' }
@@ -42,6 +66,7 @@ const problem: Record<string, string> = {
   ESTIMATE_STALE: '报价已过期或已提交，请从历史记录重新打开。',
   VERSION_MISMATCH: '知识或反馈已更新，请刷新并重新预览。',
   BUDGET_EXHAUSTED: '该轮预算不足，未发出请求。请先调整模型预算。',
+  ISSUE_STALE: 'Issue 或快照已更新，请刷新后重新分析。',
   BOT_CHANGED: '机器人配置已失效，请刷新后重新预览。',
   BOT_DENIED: '当前机器人无此任务、资料或模型权限。',
   CONTEXT_LIMIT: '机器人提示和材料过长，请缩短后重新预览。',
@@ -55,6 +80,7 @@ let disposed = false,
   timer: number | undefined
 function clear() {
   clearTimeout(timer)
+  propose.value = false
   active.value = undefined
   error.value = ''
   rating.value = undefined
@@ -81,7 +107,9 @@ async function run(fn: () => Promise<void>) {
   }
 }
 async function list() {
-  history.value = (await request<{ items: RunItem[] }>(base)).items
+  history.value = (await request<{ items: RunItem[] }>(base)).items.filter(
+    (r) => !props.ticket || r.issue?.number === props.ticket.number,
+  )
 }
 async function check(id: string) {
   clearTimeout(timer)
@@ -89,7 +117,10 @@ async function check(id: string) {
   if (disposed) return
   active.value = data
   if (pending.value) timer = window.setTimeout(() => run(() => check(id)), 1800)
-  else await list()
+  else {
+    await list()
+    if (props.ticket) emit('changed')
+  }
 }
 const { bot, using, available, activeBot, refId, loadBot } = botChoice(
   props.api,
@@ -103,7 +134,7 @@ onMounted(() =>
   run(async () => {
     const data = await request<ModelList>(props.api.split('/repositories/')[0] + '/models')
     endpoints.value = data.endpoints
-    models.value = choicesFor(data, props.api, 'analysis')
+    models.value = choicesFor(data, props.api, props.ticket ? 'issue' : 'analysis')
     selected.value = models.value[0]?.id ?? ''
     await loadBot()
     await list()
@@ -117,6 +148,7 @@ function preview() {
   void run(async () => {
     const row = await request<Round>(base + '/estimate', 'POST', {
       question: issue.value.trim(),
+      issue: props.ticket ? { number: props.ticket.number, updatedAt: props.ticket.updatedAt } : undefined,
       modelId: selected.value,
       bot: refId.value,
       useKnowledge: useKnowledge.value,
@@ -160,12 +192,14 @@ function rate() {
     await request(base + '/' + id + '/feedback', 'POST', {
       version: version.value,
       rating: rating.value,
+      propose: propose.value,
       note: note.value.trim(),
     })
     rating.value = undefined
     note.value = ''
     await check(id)
-    toast('反馈已保存，已保留原报告')
+    toast(propose.value ? '已保存反馈，重复知识候选不会再次登记' : '反馈已保存，已保留原报告')
+    propose.value = false
   })
 }
 function download() {
@@ -207,7 +241,7 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
       <form class="panel box stack" @submit.prevent="preview">
         <div class="row">
           <Icon name="activity" />
-          <h2>新建问题分析</h2>
+          <h2>{{ ticket ? 'Issue #' + ticket.number + ' 分析' : '新建问题分析' }}</h2>
           <code class="end">{{ commit.slice(0, 10) }}</code>
         </div>
         <label
@@ -289,7 +323,11 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
         <button class="secondary" v-if="!pending" @click="again(false)">重新分析</button>
       </div>
       <section class="panel box stack">
-        <strong>{{ round.question }}</strong>
+        <strong>{{ round.question }}</strong
+        ><small v-if="report?.triage"
+          >自动分类 · {{ report.triage.kind }} · {{ report.triage.priority }} ·
+          {{ report.triage.source === 'model' ? '模型建议' : '规则初筛' }}　请在 Issue 中心审核草稿。</small
+        >
         <details v-if="round.bot" open>
           <summary>机器人 {{ round.bot.name }} · v{{ round.bot.version }} · {{ round.bot.tone }}</summary>
           <p>{{ round.bot.duties }}</p>
@@ -298,6 +336,7 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
         <details v-if="round.context.knowledge?.length" open>
           <summary>本次提供的项目知识 · {{ round.context.knowledge.length }} 条</summary>
           <p v-for="k in round.context.knowledge" :key="k.id">
+            <strong v-if="k.channels?.includes('已确认纠正')">已确认纠正 · </strong>
             {{ k.path ?? '本快照' }} · v{{ k.version }} · {{ k.body
             }}<small v-if="k.channels?.length">命中 · {{ k.channels.join(' / ') }}</small>
           </p>
@@ -340,6 +379,10 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
             <b class="count">v{{ version }} · L{{ latest?.rating === 'confirmed' ? 4 : report.level }}</b>
           </div>
           <p>{{ report.summary }}</p>
+          <p v-if="report.anchor">
+            已核对原文 · {{ report.anchor.id }} 第 {{ report.anchor.line }} 行
+            <code style="overflow-wrap: anywhere">{{ report.anchor.quote }}</code>
+          </p>
           <div v-if="report.support.length" class="row wrap">
             <button
               class="link"
@@ -409,9 +452,17 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
               maxlength="1600"
               placeholder="补充验证依据、纠正原因或修复建议"
             ></textarea>
+            <label
+              ><input type="checkbox" v-model="propose" /> 同时提交为待确认知识（4–380 字，审核后生效）</label
+            >
             <button
               class="secondary"
-              :disabled="busy || !rating || (rating !== 'correct' && note.trim().length < 4)"
+              :disabled="
+                busy ||
+                (propose && (note.trim().length < 4 || note.trim().length > 380)) ||
+                !rating ||
+                (rating !== 'correct' && note.trim().length < 4)
+              "
             >
               保存反馈
             </button>

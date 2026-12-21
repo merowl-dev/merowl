@@ -183,6 +183,21 @@ export function githubStore(pool: Pool, Fail: Fail) {
  SELECT $1,$2,number,title,state,labels,author,body,"updatedAt" FROM jsonb_to_recordset($3::jsonb) AS x(number integer,title text,state text,labels jsonb,author text,body text,"updatedAt" timestamptz)`,
             [j.workspaceId, j.repoId, JSON.stringify(result.issues)],
           )
+          if (
+            process.env.MEROWL_GITHUB_AUTO_ANALYZE === '1' &&
+            source.botId &&
+            j.sample &&
+            typeof j.sample === 'object' &&
+            'number' in j.sample &&
+            Number.isSafeInteger(j.sample.number)
+          ) {
+            await c.query(
+              `INSERT INTO issue_auto(workspace_id,repo_id,number,issue_time,actor_id,bot_id,version,grant_id)
+ SELECT i.workspace_id,i.repo_id,i.number,i.updated_at,$4,b.id,b.version,$7 FROM github_issues i JOIN bots b ON b.workspace_id=i.workspace_id AND b.id=$5
+ WHERE i.workspace_id=$1 AND i.repo_id=$2 AND i.number=$3 AND i.state='open' AND b.version=$6 AND b.enabled AND b.config->>'mode'='auto' AND b.config->'rules'->>'autoIssue'='true' ON CONFLICT DO NOTHING`,
+              [j.workspaceId, j.repoId, j.sample.number, j.userId, source.botId, j.version, j.grantId],
+            )
+          }
         } else {
           await c.query(
             "INSERT INTO bot_events(workspace_id,repo_id,bot_id,version,kind,delivery,event,plan) VALUES($1,$2,$3,$4,'github',$5,$6,$7) ON CONFLICT DO NOTHING",
@@ -198,8 +213,25 @@ export function githubStore(pool: Pool, Fail: Fail) {
           )
           if (result.matched && source.remote && j.event?.startsWith('issue'))
             await c.query(
-              "INSERT INTO github_work(workspace_id,repo_id,delivery,actor_id,grant_id,kind) VALUES($1,$2,$3,$4,$5,'issues') ON CONFLICT DO NOTHING",
-              [j.workspaceId, j.repoId, j.delivery, j.userId, j.grantId],
+              "INSERT INTO github_work(workspace_id,repo_id,delivery,actor_id,grant_id,kind,sample,version,bot_id) VALUES($1,$2,$3,$4,$5,'issues',$6,$7,$8) ON CONFLICT DO NOTHING",
+              [
+                j.workspaceId,
+                j.repoId,
+                j.delivery,
+                j.userId,
+                j.grantId,
+                JSON.stringify({
+                  number:
+                    j.sample &&
+                    typeof j.sample === 'object' &&
+                    'number' in j.sample &&
+                    ['issues.opened', 'issues.reopened'].includes(j.event ?? '')
+                      ? j.sample.number
+                      : null,
+                }),
+                j.version,
+                source.botId,
+              ],
             )
         }
         await c.query(

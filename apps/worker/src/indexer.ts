@@ -27,6 +27,8 @@ export function startIndexer(pool: Pool, connection: ConnectionOptions) {
       if (job.github) {
         try {
           if (job.github.mountKey !== job.mountKey) throw new GithubFailure('SOURCE_DENIED')
+          const grant = job.grantId ? await store.grant(job) : undefined
+          if (job.grantId && !grant) throw new GithubFailure('SOURCE_DENIED')
           const result = await scanGithub(
             job.github,
             job.pinned ?? job.ref,
@@ -40,6 +42,8 @@ export function startIndexer(pool: Pool, connection: ConnectionOptions) {
                   },
                 }
               : undefined,
+            fetch,
+            grant,
           )
           return store.finish(job, result)
         } catch (e) {

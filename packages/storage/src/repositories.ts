@@ -24,6 +24,7 @@ type Input = {
   ref: string
 }
 type Claim = {
+  grantId: string | null
   github: { fullName: string; remoteId: string; mountKey: string } | null
   workspaceId: string
   repoId: string
@@ -197,6 +198,7 @@ export function repositoryStore(pool: Pool) {
           "UPDATE repository_jobs SET status='cancelled',lease_id=null,lease_until=null WHERE workspace_id=$1 AND repo_id=$2 AND status IN ('queued','running')",
           values,
         )
+        await c.query('DELETE FROM issue_auto WHERE workspace_id=$1 AND repo_id=$2', values)
         await c.query('DELETE FROM github_work WHERE workspace_id=$1 AND repo_id=$2', values)
         await c.query('DELETE FROM github_issues WHERE workspace_id=$1 AND repo_id=$2', values)
         await c.query('DELETE FROM github_grants WHERE workspace_id=$1 AND repo_id=$2', values)
@@ -218,16 +220,24 @@ export function repositoryStore(pool: Pool) {
       const { rows } = await pool.query<Claim>(
         `UPDATE repository_jobs j SET status='running',lease_id=$2,lease_until=now()+interval '90 seconds',attempts=attempts+1
       FROM repositories r WHERE j.id=$1 AND j.status='queued' AND r.workspace_id=j.workspace_id AND r.id=j.repo_id AND r.generation=j.generation AND (r.status='pending' OR (r.status='active' AND j.requested_ref IS NOT NULL))
-      RETURNING r.github,r.workspace_id AS "workspaceId",r.id AS "repoId",r.mount_key AS "mountKey",coalesce(j.requested_ref,r.ref) AS ref,r.generation,j.lease_id AS lease,j.requested_ref IS NOT NULL AS source,j.pinned_commit AS pinned`,
+      RETURNING j.grant_id AS "grantId",r.github,r.workspace_id AS "workspaceId",r.id AS "repoId",r.mount_key AS "mountKey",coalesce(j.requested_ref,r.ref) AS ref,r.generation,j.lease_id AS lease,j.requested_ref IS NOT NULL AS source,j.pinned_commit AS pinned`,
         [id, randomUUID()],
       )
       return rows[0]
+    },
+    async grant(job: Claim) {
+      return (
+        await pool.query<{ appId: string; installation: string; grantId: string }>(
+          `SELECT g.app_id AS "appId",g.installation,g.id AS "grantId" FROM github_grants g JOIN repository_jobs j ON j.grant_id=g.id AND j.actor_id=g.actor_id AND j.repo_id=g.repo_id AND j.workspace_id=g.workspace_id WHERE j.workspace_id=$1 AND j.repo_id=$2 AND j.lease_id=$3 AND j.lease_until>now()`,
+          [job.workspaceId, job.repoId, job.lease],
+        )
+      ).rows[0]
     },
     async authorized(job: Claim) {
       const { rowCount } = await pool.query(
         `SELECT 1 FROM repository_jobs j JOIN members m ON m.workspace_id=j.workspace_id AND m.user_id=j.actor_id
      JOIN users u ON u.id=m.user_id WHERE j.workspace_id=$1 AND j.repo_id=$2 AND j.lease_id=$3 AND j.lease_until>now()
-      AND u.disabled_at IS NULL AND m.revoked_at IS NULL AND m.role IN ('owner','admin')`,
+      AND u.disabled_at IS NULL AND m.revoked_at IS NULL AND m.role IN ('owner','admin') AND (j.grant_id IS NULL OR EXISTS(SELECT 1 FROM github_grants g WHERE g.id=j.grant_id AND g.actor_id=j.actor_id AND g.repo_id=j.repo_id AND g.workspace_id=j.workspace_id))`,
         [job.workspaceId, job.repoId, job.lease],
       )
       return rowCount === 1
@@ -247,7 +257,7 @@ export function repositoryStore(pool: Pool) {
         const {
           rows: [j],
         } = await c.query(
-          'SELECT actor_id FROM repository_jobs WHERE workspace_id=$1 AND repo_id=$2 AND generation=$3 AND lease_id=$4 AND lease_until>clock_timestamp() FOR UPDATE',
+          'SELECT actor_id,grant_id FROM repository_jobs WHERE workspace_id=$1 AND repo_id=$2 AND generation=$3 AND lease_id=$4 AND lease_until>clock_timestamp() FOR UPDATE',
           [...args, job.lease],
         )
         if (!j) return false
@@ -257,6 +267,16 @@ export function repositoryStore(pool: Pool) {
       AND m.revoked_at IS NULL AND m.role IN ('owner','admin') AND u.disabled_at IS NULL FOR SHARE`,
           [job.workspaceId, j.actor_id],
         )
+        if (
+          j.grant_id &&
+          !(
+            await c.query(
+              'SELECT 1 FROM github_grants WHERE id=$1 AND workspace_id=$2 AND repo_id=$3 AND actor_id=$4 FOR SHARE',
+              [j.grant_id, job.workspaceId, job.repoId, j.actor_id],
+            )
+          ).rowCount
+        )
+          result = { failure: 'SOURCE_DENIED' }
         if (!member.rowCount) result = { failure: 'SOURCE_DENIED' }
         const failure = 'failure' in result ? result.failure : null
         let snapshot: string | null = null

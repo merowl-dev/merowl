@@ -1,9 +1,11 @@
+import { issueRef } from './issue-center'
 import { botRef } from './bots'
 import { z } from 'zod'
 import type { Answer } from './intelligence'
 export const issueInput = z
   .strictObject({
     bot: botRef.optional(),
+    issue: issueRef.optional(),
     question: z
       .string()
       .trim()
@@ -20,6 +22,7 @@ export const issueInput = z
 export const reviewInput = z
   .strictObject({
     version: z.number().int().positive(),
+    propose: z.boolean().optional(),
     rating: z.enum(['correct', 'partial', 'incorrect', 'confirmed']),
     note: z
       .string()
@@ -28,6 +31,7 @@ export const reviewInput = z
       .refine((s) => !s.includes('\0')),
   })
   .refine((v) => v.rating === 'correct' || v.note.length >= 4)
+  .refine((v) => !v.propose || (v.note.length >= 4 && v.note.length <= 380))
 export type Review = z.infer<typeof reviewInput> & { createdAt: string; actorId: string }
 export type Plan = {
   hypothesis: string
@@ -36,6 +40,8 @@ export type Plan = {
   check: string
 }
 export type AnalysisReport = {
+  anchor?: { id: string; quote: string; line: number }
+  triage?: import('./issue-center').IssueTriage
   summary: string
   hypothesis: string
   support: string[]
@@ -52,6 +58,7 @@ export type Round = Omit<Answer, 'context' | 'result'> & {
   phase: 'plan' | 'report'
   analysisId: string
   context: {
+    issue?: { number: number; updatedAt: string }
     knowledge?: import('./knowledge').KnowledgeRef[]
     automatic: boolean
     model: string
@@ -63,4 +70,11 @@ export type Round = Omit<Answer, 'context' | 'result'> & {
   result: AnalysisReport | null
 }
 export type Investigation = { rounds: Round[]; reviews: Review[]; commit: string }
-export type RunItem = { id: string; question: string; createdAt: string; status: string; phase: string }
+export type RunItem = {
+  issue?: { number: number }
+  id: string
+  question: string
+  createdAt: string
+  status: string
+  phase: string
+}

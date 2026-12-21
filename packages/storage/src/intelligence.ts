@@ -1,3 +1,4 @@
+import { validateIssue, type IssueStamp } from './issues'
 import { intake, eligible } from './intake'
 import type { Pool, PoolClient } from 'pg'
 import { policy, policyLock, checkBinding, recordHold, purpose } from './policy'
@@ -22,6 +23,7 @@ type Scope = Member & { repoId: string; keys: string[] }
 export type Snapshot = Scope & { snapshotId: string }
 type Rate = { input: string; output: string }
 export type AIModel = Rate & {
+  issueTask?: boolean
   bot?: BotStamp | null
   id: string
   model: string
@@ -35,6 +37,7 @@ export type AIModel = Rate & {
 type Snippet = { fileId: string; path: string; oid: string; line: number; endLine: number; excerpt: string }
 export type Proof = Snippet & { digest: string; id: string }
 export type InvestigationContext = {
+  issue?: IssueStamp
   materialId?: string | null
   mode?: 'extract' | 'knowledge'
   knowledge?: Rule[]
@@ -54,6 +57,7 @@ type Next = {
   context: InvestigationContext
 }
 type Ready = {
+  issueTask?: boolean
   bot?: BotStamp | null
   phase: 'plan' | 'report' | null
   analysisId: string | null
@@ -174,8 +178,17 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
       )
       for (const row of files.rows) symbols.set(row.id, row.names)
     }
+    const corrections = await c.query<{ id: string }>(
+      `SELECT entry_id id FROM knowledge_inbox WHERE ${where} AND status='answered' AND question LIKE '维护者反馈，是否采纳为项目知识？%' AND entry_id IS NOT NULL`,
+      identity(s),
+    )
+    const corrected = new Set(corrections.rows.map((r) => r.id))
     return rankKnowledge(
-      allowed.map((r) => ({ ...r, symbols: r.fileId ? symbols.get(r.fileId) : undefined })),
+      allowed.map((r) => ({
+        ...r,
+        corrected: corrected.has(r.id),
+        symbols: r.fileId ? symbols.get(r.fileId) : undefined,
+      })),
       q,
       file,
     )
@@ -428,7 +441,7 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
         await scope(c, s)
         return (
           await c.query(
-            `SELECT * FROM (SELECT DISTINCT ON (analysis_id) analysis_id AS id,question,phase,status,created_at AS "createdAt"
+            `SELECT * FROM (SELECT DISTINCT ON (analysis_id) analysis_id AS id,question,phase,status,context->'issue' AS issue,created_at AS "createdAt"
         FROM code_questions WHERE workspace_id=$1 AND repo_id=$2 AND snapshot_id=$3 AND actor_id=$4 AND phase IS NOT NULL
         ORDER BY analysis_id,created_at DESC) latest ORDER BY "createdAt" DESC LIMIT 30`,
             key(s),
@@ -464,7 +477,11 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
         return { rounds, reviews, commit: snapshot.commit_oid }
       })
     },
-    async review(s: Snapshot, id: string, data: { version: number; rating: string; note: string }) {
+    async review(
+      s: Snapshot,
+      id: string,
+      data: { version: number; rating: string; note: string; propose?: boolean },
+    ) {
       return tx(async (c) => {
         await scope(c, s)
         const {
@@ -487,6 +504,16 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
           'INSERT INTO analysis_reviews(report_id,actor_id,rating,note,version) VALUES($1,$2,$3,$4,$5)',
           [r.id, s.userId, data.rating, data.note, data.version + 1],
         )
+        if (data.propose) {
+          const pending = await c.query(
+            `INSERT INTO knowledge_inbox(workspace_id,repo_id,snapshot_id,actor_id,report_id,question,file_id,path,line)
+ SELECT workspace_id,repo_id,snapshot_id,actor_id,id,$2,(e->>'fileId')::uuid,e->>'path',(e->>'line')::int FROM code_questions
+ LEFT JOIN LATERAL (SELECT item AS e FROM jsonb_array_elements(evidence) item WHERE item->>'id'=citations->>0 LIMIT 1) src ON true
+ WHERE id=$1 AND phase='report' ON CONFLICT DO NOTHING RETURNING id`,
+            [r.id, '维护者反馈，是否采纳为项目知识？' + data.note],
+          )
+          if (pending.rowCount) await log(c, s, 'knowledge.propose', pending.rows[0].id)
+        }
         await log(c, s, 'analysis.' + data.rating, id)
         return { version: data.version + 1 }
       })
@@ -497,6 +524,7 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
       input: {
         mode?: 'extract' | 'knowledge'
         bot?: Ref
+        issue?: { number: number; updatedAt: string; grantId?: string }
         automatic?: boolean
         useKnowledge?: boolean
         modelId: string
@@ -531,16 +559,33 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
  WHERE f.workspace_id=$1 AND f.repo_id=$2 AND f.snapshot_id=$3 AND a.content IS NOT NULL AND length(a.content)>0
  ), hits AS (
  SELECT file_id,$6::int AS n,1000 AS priority FROM source WHERE file_id=$5
- UNION ALL SELECT file_id,(sym->>'line')::int,200 FROM source CROSS JOIN LATERAL jsonb_array_elements(symbols) AS sym
+ UNION ALL SELECT file_id,(sym->>'line')::int,200+CASE WHEN $7 AND sym->>'kind' IN ('function','method') THEN 100+CASE WHEN strpos($8,path)>0 THEN 100 ELSE 0 END ELSE 0 END FROM source CROSS JOIN LATERAL jsonb_array_elements(symbols) AS sym
  WHERE lower(sym->>'name')=ANY($4::text[]) AND sym->>'kind' NOT IN ('call','import','typeImport')
  UNION ALL SELECT file_id,l.n::int,10 FROM source CROSS JOIN LATERAL string_to_table(content,chr(10)) WITH ORDINALITY AS l(val,n)
  WHERE EXISTS(SELECT 1 FROM unnest($4::text[]) term WHERE strpos(lower(l.val),term)>0)
  ), best AS (SELECT DISTINCT ON(file_id) file_id,n,priority FROM hits ORDER BY file_id,priority DESC,n)
- SELECT s.path,s.file_id AS "fileId",s.blob_oid AS oid,greatest(b.n-3,1) AS line,least(b.n+6,cardinality(a.lines)) AS "endLine",
- array_to_string(a.lines[greatest(b.n-3,1):b.n+6],chr(10)) AS excerpt FROM source s JOIN best b USING(file_id)
+ SELECT s.path,s.file_id AS "fileId",s.blob_oid AS oid,coalesce(fn.lo,greatest(b.n-3,1)) AS line,coalesce(fn.hi,least(b.n+6,cardinality(a.lines))) AS "endLine",
+ array_to_string(a.lines[coalesce(fn.lo,greatest(b.n-3,1)):coalesce(fn.hi,b.n+6)],chr(10)) AS excerpt FROM source s JOIN best b USING(file_id)
  CROSS JOIN LATERAL (SELECT string_to_array(regexp_replace(s.content,chr(10)||'$',''),chr(10)) AS lines) a
+ LEFT JOIN LATERAL (
+   SELECT (sym->>'line')::int lo,(sym->>'endLine')::int hi FROM jsonb_array_elements(s.symbols) sym
+   WHERE $7 AND sym->>'kind' IN ('function','method')
+   AND b.n BETWEEN (sym->>'line')::int AND (sym->>'endLine')::int
+   AND (sym->>'endLine')::int<=cardinality(a.lines) AND (sym->>'endByte')::int-(sym->>'startByte')::int<=2600
+   AND octet_length(array_to_string(a.lines[(sym->>'line')::int:(sym->>'endLine')::int],chr(10)))<=2600
+   ORDER BY (sym->>'endLine')::int-(sym->>'line')::int LIMIT 1
+ ) fn ON true
  WHERE b.n<=cardinality(a.lines) ORDER BY priority DESC,s.path LIMIT 3`,
-          [s.workspaceId, s.repoId, s.snapshotId, terms, input.fileId ?? null, input.line ?? 1],
+          [
+            s.workspaceId,
+            s.repoId,
+            s.snapshotId,
+            terms,
+            input.fileId ?? null,
+            input.line ?? 1,
+            'automatic' in input,
+            input.question,
+          ],
         )
         const usable = rows.filter((r) => r.excerpt.trim() && Buffer.byteLength(r.excerpt) <= 2600)
         if (
@@ -548,7 +593,8 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
           (!usable.length && !rules.length && !('automatic' in input))
         )
           throw new Fail(422, 'NO_EVIDENCE')
-        const task = purpose('automatic' in input ? 'plan' : null, input.mode)
+        const issue = input.issue ? await validateIssue(c, s, input.issue, Fail) : undefined
+        const task = issue ? 'issue' : purpose('automatic' in input ? 'plan' : null, input.mode)
         const m = await model(c, s, input.modelId, task)
         if (input.bot)
           m.bot = await checkRobot(
@@ -562,7 +608,9 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
             !!input.automatic,
             Fail,
           )
+        m.issueTask = !!issue
         const quote = price(m, usable, rules)
+        if (quote.context && issue) quote.context.issue = issue
         const {
           rows: [r],
         } = await c.query(
@@ -634,7 +682,8 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
         if (r.request_key === requestKey) return
         if (r.status !== 'preview' || !r.valid) throw new Fail(409, 'ESTIMATE_STALE')
         await current(c, s, r.context)
-        const task = purpose(r.phase, r.context?.mode)
+        if (r.context?.issue) await validateIssue(c, s, r.context.issue, Fail)
+        const task = r.context?.issue ? 'issue' : purpose(r.phase, r.context?.mode)
         const m = await model(c, s, r.model_id, task, r.credential_version)
         if (r.bot)
           await checkRobot(
@@ -725,15 +774,22 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
           c,
           { ...member, repoId: q.repo_id, snapshotId: q.snapshot_id, keys: keys(member.workspaceId) },
           q.model_id,
-          purpose(q.phase, q.context?.mode, q.batch_id),
+          q.context?.issue ? 'issue' : purpose(q.phase, q.context?.mode, q.batch_id),
           q.credential_version,
         )
+        if (q.context?.issue)
+          await validateIssue(
+            c,
+            { ...member, repoId: q.repo_id, snapshotId: q.snapshot_id },
+            q.context.issue,
+            Fail,
+          )
         if (q.bot)
           m.bot = await checkRobot(
             c,
             { ...member, repoId: q.repo_id, snapshotId: q.snapshot_id, keys: keys(member.workspaceId) },
             q.bot,
-            purpose(q.phase, q.context?.mode, q.batch_id),
+            q.context?.issue ? 'issue' : purpose(q.phase, q.context?.mode, q.batch_id),
             m.id,
             m.endpoint,
             !!q.context?.knowledge?.length,
@@ -751,6 +807,7 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
           ...m,
           ...r,
           id,
+          issueTask: !!q.context?.issue,
           phase: q.phase,
           analysisId: q.analysis_id,
           context: q.context,
@@ -816,6 +873,14 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
             ok && result.result ? JSON.stringify(result.result) : null,
           ],
         )
+        if (ok && result.result) {
+          await c.query(
+            `INSERT INTO issue_cases(workspace_id,repo_id,number,actor_id,snapshot_id,issue_digest,analysis_id,kind,priority,labels,reply)
+ SELECT workspace_id,repo_id,(context->'issue'->>'number')::int,actor_id,snapshot_id,context->'issue'->>'digest',analysis_id,result->'triage'->>'kind',result->'triage'->>'priority',result->'triage'->'labels',result->'triage'->>'reply'
+ FROM code_questions WHERE id=$1 AND phase='report' AND context ? 'issue' AND result ? 'triage' ON CONFLICT DO NOTHING`,
+            [id],
+          )
+        }
         if (ok && result.questions?.length) {
           for (const question of new Set(result.questions)) {
             await c.query(

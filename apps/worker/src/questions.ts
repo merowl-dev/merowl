@@ -1,7 +1,7 @@
 import { investigate, recheck } from './investigate'
 import { repositoryStore } from '@merowl/storage'
 import {
-  botSystem,
+  investigationSystem,
   knowledgeAnswer,
   knowledgePrompt,
   knowledgeSystem,
@@ -14,6 +14,7 @@ import {
   report,
   keywords,
 } from '@merowl/core'
+import { flowFor } from './review-flow'
 import { Queue, Worker, type ConnectionOptions } from 'bullmq'
 import { intelligenceStore, RepositoryError } from '@merowl/storage'
 import { approved, gateway, unseal } from '@merowl/ai'
@@ -60,7 +61,7 @@ export function startQuestions(pool: Pool, connection: ConnectionOptions) {
         sent = true
         const result = await client.complete(
           config.model,
-          botSystem(
+          investigationSystem(
             phase
               ? instructions[phase]
               : mode === 'extract'
@@ -69,6 +70,7 @@ export function startQuestions(pool: Pool, connection: ConnectionOptions) {
                   ? knowledgeSystem
                   : systemPrompt,
             config.bot,
+            phase === 'report' && config.issueTask,
           ),
           content,
           phase ? outputLimit[phase] : maxOutput,
@@ -120,7 +122,7 @@ export function startQuestions(pool: Pool, connection: ConnectionOptions) {
           return
         }
         try {
-          await recheck(source, config, store)
+          const complete = await recheck(source, config, store)
           if (phase === 'plan') {
             const plan = readPlan(result.text, keywords(config.question)[0] ?? '')
             const next = await investigate(source, config, plan)
@@ -137,7 +139,35 @@ export function startQuestions(pool: Pool, connection: ConnectionOptions) {
                 .catch(() => undefined)
             }
           } else {
-            const structured = report(result.text, config.evidence)
+            const structured = report(
+              result.text,
+              config.evidence,
+              config.issueTask ? config.question : undefined,
+              complete,
+            )
+            const ref = config.evidence.find((e) => e.id === structured.anchor?.id)
+            const control = config.issueTask && ref ? await flowFor(ref) : undefined
+            if (
+              control &&
+              structured.anchor &&
+              control.branches.includes(structured.anchor.line) &&
+              structured.triage?.kind === 'question'
+            ) {
+              structured.hypothesis = control.fact
+              structured.counter =
+                '对照条件：所有追加条件都为假且列表初始为空时，' +
+                control.decision +
+                ' 为 true；任意一项追加原因时为 false。'
+              structured.impact = '判定取决于是否有拒绝原因，原因顺序可能变化。'
+              if (
+                !/https?:|@|gh[pousr]_|github_pat_|sk-|已修复|已发布|保证|-----BEGIN|<|!\[/i.test(
+                  structured.summary,
+                )
+              ) {
+                structured.triage.reply =
+                  structured.summary + ' 在各条件结果不变时，调整追加顺序不会改变最终判定。'
+              }
+            }
             await store.finish(
               id,
               {

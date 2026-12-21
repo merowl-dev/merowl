@@ -337,6 +337,11 @@ onMounted(() => run(() => load(callbackId ?? '')))
               placeholder="逗号分隔，留空不限制"
           /></label>
           <label><input type="checkbox" v-model="form.rules.ignoreDrafts" /> 跳过草稿 PR</label>
+          <label
+            ><input type="checkbox" v-model="form.rules.autoIssue" /> 预授权命中新建或重开 Issue
+            后使用本机模型排查</label
+          >
+          <small>还需授权自动模式、问题分析权限和部署开关。会占用预算，不自动发布。</small>
           <small>保存后在「事件模拟」验证。GitHub 事件仅产生只读判断记录。</small>
         </div>
         <div v-if="tab === 'identity'" class="stack">

@@ -229,8 +229,8 @@ const states: Record<string, string> = {
     <section v-if="view === 'routes'" class="panel box stack">
       <h2>仓库与任务绑定</h2>
       <small
-        >任务专属设置优先于仓库默认。未绑定时手动选模型。绑定失效会阻止任务。Issue 和 PR
-        预留配置尚不触发任务。</small
+        >任务专属设置优先于仓库默认。未绑定时手动选模型。绑定失效会阻止任务。Issue 已启用专属路由，PR
+        为预留配置。</small
       >
       <div class="row">
         <button

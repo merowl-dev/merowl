@@ -78,27 +78,45 @@ export function codeStore(pool: Pool, FailureType: Failure) {
       throw new FailureType(404, 'NOT_FOUND')
   }
   return {
-    async reindex(s: Scope, requestKey: string, ref: string) {
+    async reindex(s: Scope, requestKey: string, ref: string, installation = false) {
       return scoped(
         s,
         async (c) => {
           const args = [s.workspaceId, s.repoId, s.userId, requestKey]
           const {
             rows: [prior],
-          } = await c.query<{ id: string; repo_id: string; requested_ref: string | null }>(
-            'SELECT id,repo_id,requested_ref FROM repository_jobs WHERE workspace_id=$1 AND actor_id=$2 AND request_key=$3',
+          } = await c.query<{
+            id: string
+            repo_id: string
+            requested_ref: string | null
+            grant_id: string | null
+          }>(
+            'SELECT id,repo_id,requested_ref,grant_id FROM repository_jobs WHERE workspace_id=$1 AND actor_id=$2 AND request_key=$3',
             [s.workspaceId, s.userId, requestKey],
           )
           if (prior) {
-            if (prior.repo_id !== s.repoId || prior.requested_ref !== ref)
+            if (
+              prior.repo_id !== s.repoId ||
+              prior.requested_ref !== ref ||
+              !!prior.grant_id !== installation
+            )
               throw new FailureType(409, 'IDEMPOTENCY_CONFLICT')
             return { taskId: prior.id }
           }
+          const grant = installation
+            ? (
+                await c.query(
+                  `SELECT g.id FROM github_grants g JOIN repositories r ON r.id=g.repo_id AND r.workspace_id=g.workspace_id WHERE g.workspace_id=$1 AND g.repo_id=$2 AND g.actor_id=$3 AND g.remote_id=r.github->>'remoteId' AND lower(g.full_name)=r.github->>'fullName' FOR SHARE OF g`,
+                  args.slice(0, 3),
+                )
+              ).rows[0]
+            : null
+          if (installation && !grant) throw new FailureType(403, 'GRANT_REQUIRED')
           const id = randomUUID()
           const inserted = await c.query(
-            `INSERT INTO repository_jobs(workspace_id,repo_id,actor_id,request_key,id,generation,requested_ref)
-      SELECT workspace_id,id,$3,$4,$5,generation,$6 FROM repositories WHERE workspace_id=$1 AND id=$2 ON CONFLICT DO NOTHING`,
-            [...args, id, ref],
+            `INSERT INTO repository_jobs(workspace_id,repo_id,actor_id,request_key,id,generation,requested_ref,grant_id)
+      SELECT workspace_id,id,$3,$4,$5,generation,$6,$7 FROM repositories WHERE workspace_id=$1 AND id=$2 ON CONFLICT DO NOTHING`,
+            [...args, id, ref, grant?.id ?? null],
           )
           if (!inserted.rowCount) throw new FailureType(409, 'INDEX_IN_PROGRESS')
           await c.query(
@@ -135,7 +153,13 @@ export function codeStore(pool: Pool, FailureType: Failure) {
       return scoped(s, async (c) => {
         const {
           rows: [row],
-        } = await c.query<{ content: string | null; commit: string; oid: string; path: string }>(
+        } = await c.query<{
+          content: string | null
+          commit: string
+          oid: string
+          path: string
+          symbols: IndexData['artifacts'][number]['symbols']
+        }>(
           `SELECT ${fileColumns},a.content,coalesce(a.symbols,'[]') AS symbols,s.commit_oid AS commit ${from} WHERE ${where} AND f.file_id=$4`,
           [s.workspaceId, s.repoId, snapshotId, fileId],
         )

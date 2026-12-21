@@ -25,6 +25,7 @@ export const eventRules = z.strictObject({
   keywords: terms,
   branches: terms,
   ignoreDrafts: z.boolean(),
+  autoIssue: z.boolean().optional(),
 })
 export type EventRules = z.infer<typeof eventRules>
 export const emptyRules = (): EventRules => ({

@@ -448,6 +448,8 @@ paths:
                 required:
                 - taskId
                 properties:
+                  installation:
+                    type: boolean
                   taskId:
                     $ref: '#/components/schemas/Id'
           headers:
@@ -1696,6 +1698,18 @@ paths:
               - modelId
               - question
               properties:
+                issue:
+                  type: object
+                  required:
+                  - number
+                  - updatedAt
+                  properties:
+                    number:
+                      type: integer
+                      minimum: 1
+                    updatedAt:
+                      type: string
+                      format: date-time
                 bot:
                   $ref: '#/components/schemas/BotRef'
                 modelId:
@@ -1927,6 +1941,9 @@ paths:
                 version:
                   type: integer
                   minimum: 1
+                propose:
+                  type: boolean
+                  description: 同时将 4 至 380 字的反馈送入知识待确认列表，不自动采纳
                 rating:
                   enum:
                   - correct
@@ -4020,6 +4037,176 @@ paths:
                 $ref: '#/components/schemas/GithubIssue'
         default:
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/issues/cases:
+    get:
+      operationId: listIssueCases
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      summary: 当前用户的审批记录
+      responses:
+        '200':
+          description: 当前用户的审批记录
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  writes:
+                    type: boolean
+                  reviewers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          $ref: '#/components/schemas/Id'
+                        login:
+                          type: string
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IssueCase'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/issues/cases/{id}:
+    post:
+      operationId: decideIssue
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      summary: 按版本更新审批状态
+      responses:
+        default:
+          $ref: '#/components/responses/Problem'
+        '200':
+          description: 按版本更新审批状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - version
+                - status
+                properties:
+                  version:
+                    type: integer
+                    minimum: 1
+                  status:
+                    type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+                required:
+                - action
+                - version
+                - kind
+                - priority
+                - labels
+                - reply
+                properties:
+                  action:
+                    const: submit
+                  reviewer:
+                    $ref: '#/components/schemas/Id'
+                  version:
+                    type: integer
+                    minimum: 1
+                  kind:
+                    enum:
+                    - bug
+                    - feature
+                    - question
+                    - docs
+                    - other
+                    - security
+                  priority:
+                    enum:
+                    - P0
+                    - P1
+                    - P2
+                    - P3
+                  labels:
+                    type: array
+                    items:
+                      type: string
+                  reply:
+                    type: string
+                additionalProperties: false
+              - type: object
+                required:
+                - action
+                - version
+                - note
+                properties:
+                  action:
+                    enum: [approve, verify]
+                  version:
+                    type: integer
+                    minimum: 1
+                  note:
+                    type: string
+                    minLength: 4
+                    maxLength: 500
+                additionalProperties: false
+              - type: object
+                required:
+                - action
+                - version
+                - note
+                properties:
+                  action:
+                    const: reject
+                  version:
+                    type: integer
+                    minimum: 1
+                  note:
+                    type: string
+                    minLength: 4
+                    maxLength: 500
+                additionalProperties: false
+              - type: object
+                required:
+                - action
+                - version
+                - confirmed
+                properties:
+                  action:
+                    const: publish
+                  version:
+                    type: integer
+                    minimum: 1
+                  confirmed:
+                    const: true
+                additionalProperties: false
 components:
   securitySchemes:
     GitHubSignature:
@@ -4084,6 +4271,86 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    IssueCase:
+      type: object
+      required:
+      - kind
+      - priority
+      - labels
+      - reply
+      - id
+      - number
+      - analysisId
+      - version
+      - status
+      - stale
+      - restricted
+      - updatedAt
+      - decisions
+      properties:
+        reviewer:
+          type: [string, 'null']
+        assigned:
+          type: boolean
+        mine:
+          type: boolean
+        kind:
+          enum:
+          - bug
+          - feature
+          - question
+          - docs
+          - other
+          - security
+        priority:
+          enum:
+          - P0
+          - P1
+          - P2
+          - P3
+        labels:
+          type: array
+          items:
+            type: string
+        reply:
+          type: string
+        id:
+          $ref: '#/components/schemas/Id'
+        number:
+          type: integer
+          minimum: 1
+        analysisId:
+          $ref: '#/components/schemas/Id'
+        version:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+        stale:
+          type: boolean
+        restricted:
+          type: boolean
+        updatedAt:
+          type: string
+        decisions:
+          type: array
+          items:
+            type: object
+            required:
+            - action
+            - note
+            - version
+            - time
+            properties:
+              action:
+                type: string
+              note:
+                type: string
+              version:
+                type: integer
+                minimum: 1
+              time:
+                type: string
     GithubRemote:
       type: object
       required:
@@ -4139,6 +4406,8 @@ components:
       - branches
       - ignoreDrafts
       properties:
+        autoIssue:
+          type: boolean
         events:
           type: array
           items:
@@ -4620,6 +4889,46 @@ components:
       - level
       - warnings
       properties:
+        anchor:
+          type: object
+          required: [id, line, quote]
+          properties:
+            id: {type: string}
+            line: {type: integer, minimum: 1}
+            quote: {type: string}
+        triage:
+          type: object
+          required:
+          - kind
+          - priority
+          - labels
+          - reply
+          - source
+          properties:
+            kind:
+              enum:
+              - bug
+              - feature
+              - question
+              - docs
+              - other
+              - security
+            priority:
+              enum:
+              - P0
+              - P1
+              - P2
+              - P3
+            labels:
+              type: array
+              items:
+                type: string
+            reply:
+              type: string
+            source:
+              enum:
+              - model
+              - rules
         summary:
           type: string
         hypothesis:

@@ -9,15 +9,16 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "bullmq": "^5.0.0",
-    "drizzle-orm": "^0.45.0",
-    "pg": "^8.16.0",
-    "zod": "^4.0.0",
+    "@merowl/ai": "workspace:*",
+    "@merowl/analysis": "workspace:*",
+    "@merowl/contracts": "workspace:*",
     "@merowl/core": "workspace:*",
     "@merowl/storage": "workspace:*",
-    "@merowl/contracts": "workspace:*",
-    "@merowl/analysis": "workspace:*",
-    "@merowl/ai": "workspace:*"
+    "bullmq": "^5.0.0",
+    "drizzle-orm": "^0.45.0",
+    "fflate": "0.8.2",
+    "pg": "^8.16.0",
+    "zod": "^4.0.0"
   },
   "devDependencies": {
     "@types/pg": "^8.0.0"

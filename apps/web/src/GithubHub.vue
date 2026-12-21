@@ -218,7 +218,8 @@ onBeforeUnmount(() => {
             <span class="badge">公开 · 只读</span><small class="end">ID {{ selected.remoteId }}</small>
           </div>
           <small
-            >安装授权 · {{ grant ? '已核验 ' + grant.installation : '未关联' }}　代码通过公开 API 读取，未配置
+            >安装授权 ·
+            {{ grant ? '已核验 ' + grant.installation : '未关联' }}　公开代码可通过安装授权建立索引，未配置
             App 也可手动试点。</small
           >
           <template v-if="!repo">
@@ -271,7 +272,27 @@ onBeforeUnmount(() => {
                 使用安装令牌同步
               </button>
             </div>
-            <small>在「项目仓库 → 查看代码」确认建立源码索引或执行增量更新。</small>
+            <details v-if="grant && repo.status === 'active'">
+              <summary>完整源码同步</summary>
+              <p>
+                从 GitHub 读取 {{ repo.ref }} 的公开代码，核验元数据和 Git 对象后保存可读文本。最多 24
+                MiB，单文件 256 KiB。不会调用模型或写回平台。
+              </p>
+              <button
+                class="secondary"
+                :disabled="busy || ['running', 'queued'].includes(repo.jobStatus)"
+                @click="
+                  send(base + '/repositories/' + repo.id + '/indexes', {
+                    ref: repo.ref,
+                    includeSource: true,
+                    installation: true,
+                  })
+                "
+              >
+                确认使用安装令牌建立索引
+              </button>
+            </details>
+            <small>在「项目仓库 → 查看代码」阅读源码或使用公开 API 增量更新。</small>
           </template>
         </section>
         <section class="panel box stack" v-if="view === 'jobs'">

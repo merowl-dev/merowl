@@ -53,7 +53,7 @@ export async function checkRobot(
   const { permissions: p, role, duties, tone, prompt, mode } = b.config
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(endpoint).hostname)
   if (
-    !(task === 'ask' ? p.ask : task === 'analysis' && p.analysis) ||
+    !(task === 'ask' ? p.ask : (task === 'analysis' || task === 'issue') && p.analysis) ||
     (knowledge && !p.knowledge) ||
     (!local && !p.remote) ||
     (automatic && (mode !== 'auto' || !local))

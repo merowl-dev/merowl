@@ -8,7 +8,7 @@ export type Rule = {
   line: number | null
 }
 export type Pair = { first: string; second: string; firstVersion: number; secondVersion: number }
-type Indexed = Rule & { symbols?: string[] }
+type Indexed = Rule & { symbols?: string[]; corrected?: boolean }
 const concepts = [
   ['库存', '存货', '存量', 'stock', 'inventory'],
   ['释放', '回补', '归还', '返还', '恢复', 'release', 'restore'],
@@ -69,7 +69,7 @@ export function rankKnowledge(rows: Indexed[], query: string, file?: string) {
     Math.sqrt([...f].reduce((s, [k, n]) => s + (n * weight(k)) ** 2, 0))
   const size = norm(v)
   const results = rows.map((row, i) => {
-    const { symbols, ...rule } = row
+    const { symbols, corrected, ...rule } = row
     const body = normalize(rule.body),
       path = normalize(rule.path ?? '')
     const values = vectors[i]!
@@ -85,8 +85,8 @@ export function rankKnowledge(rows: Indexed[], query: string, file?: string) {
     return {
       rule,
       scores: [lex, location, symbol, cosine >= 0.12 ? cosine : 0],
-      channels: [] as string[],
-      score: 0,
+      channels: corrected && (symbol || lex >= 2) ? ['已确认纠正'] : ([] as string[]),
+      score: corrected && (symbol || lex >= 2) ? 0.07 : 0,
     }
   })
   const tie = (a: (typeof results)[number], b: (typeof results)[number]) => a.rule.id.localeCompare(b.rule.id)

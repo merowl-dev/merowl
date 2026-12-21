@@ -1,0 +1,120 @@
+const assert = require('node:assert/strict')
+const { randomUUID } = require('node:crypto')
+module.exports = async ({ client, call, get, base, repoId, session, store, remote, indexed, headers }) => {
+  const original = process.env.MEROWL_AI_ENDPOINTS
+  const endpoint = 'http://127.0.0.1:11434/v1'
+  process.env.MEROWL_AI_ENDPOINTS = endpoint
+  try {
+    const root = base + '/repositories/' + repoId
+    const post = (path, body, h) => call('POST', root + path, body, session, h)
+    const read = async (path) => (await get(root + path, session)).json()
+    const index = await post('/indexes', { ref: 'main', includeSource: true }, headers())
+    assert.equal(index.statusCode, 202, index.body)
+    const claim = await store.repositories.claim(index.json().taskId)
+    assert.ok(await store.repositories.finish(claim, indexed))
+    const snapshot = (await read('/snapshots')).current
+    const path = '/snapshots/' + snapshot + '/analyses'
+    const model = await call(
+      'POST',
+      base + '/models',
+      { endpoint, model: 'issue-fixture', input: 1, output: 1, budget: 10 },
+      session,
+    )
+    assert.equal(model.statusCode, 201, model.body)
+    const issue = { number: 2, updatedAt: (await read('/github/issues/2')).updatedAt }
+    const quote = () =>
+      post(path + '/estimate', { question: 'read 返回错误，请定位原因', modelId: model.json().id, issue })
+    assert.equal((await quote()).statusCode, 409)
+    await client.query("update github_issues set state='open' where repo_id=$1", [repoId])
+    const preview = await quote()
+    assert.equal(preview.statusCode, 200, preview.body)
+    const a = preview.json()
+    assert.equal(a.evidence[0].path, 'src/demo.ts')
+    assert.equal(a.evidence[0].endLine, 15)
+    assert.match(a.evidence[0].excerpt, /return 1/)
+    assert.ok(!a.evidence[0].excerpt.includes('unrelated'))
+    const start = async (round) => {
+      const confirmed = await post(
+        path + '/' + a.analysisId + '/confirm',
+        { roundId: round.id, confirmed: true },
+        headers(),
+      )
+      assert.equal(confirmed.statusCode, 202, confirmed.body)
+      return store.intelligence.claim(
+        round.id,
+        () => [remote.mountKey],
+        () => true,
+      )
+    }
+    const job = await start(a)
+    const bill = { answer: '分析', cost: '0.0001', input: 10, output: 2 }
+    const id = randomUUID()
+    await store.intelligence.finish(
+      a.id,
+      {
+        ...bill,
+        next: { id, evidence: a.evidence, context: job.context, estimate: 1, ceiling: 2, reserved: '0.0001' },
+      },
+      'sending',
+    )
+    await start({ id })
+    const data = { kind: 'bug', priority: 'P2', labels: ['bug'], reply: '谢谢反馈，我们会继续核实。' }
+    await store.intelligence.finish(id, { ...bill, result: { triage: data } }, 'sending')
+    const cases = async () => (await read('/issues/cases')).items
+    const [draft] = await cases()
+    assert.equal(draft.status, 'draft')
+    const act = (body) => post('/issues/cases/' + draft.id, body)
+    const submit = { ...data, action: 'submit', version: 1 }
+    assert.equal((await act({ ...submit, reply: '@owner' })).statusCode, 422)
+    assert.equal((await act({ ...submit, reviewer: randomUUID() })).statusCode, 422)
+    const reviewer = randomUUID()
+    const workspaceId = (await client.query('SELECT workspace_id FROM issue_cases WHERE id=$1', [draft.id]))
+      .rows[0].workspace_id
+    await client.query("INSERT INTO users(id,login,password_hash) VALUES($1,'issue-test-admin','fixture')", [
+      reviewer,
+    ])
+    await client.query("INSERT INTO members(workspace_id,user_id,role) VALUES($1,$2,'admin')", [
+      workspaceId,
+      reviewer,
+    ])
+    const delegate = { workspaceId, userId: reviewer, repoId, keys: [remote.mountKey] }
+    assert.equal((await store.cases.list(delegate)).length, 0)
+    assert.equal((await act({ ...submit, reviewer })).statusCode, 200)
+    assert.ok((await store.cases.list(delegate))[0].assigned)
+    const decision = { action: 'approve', version: 2, note: '核对完成' }
+    assert.equal((await act(decision)).statusCode, 403)
+    const approve = () => store.cases.change(delegate, draft.id, decision)
+    await client.query('UPDATE members SET revoked_at=now() WHERE user_id=$1', [reviewer])
+    await assert.rejects(approve())
+    await client.query('UPDATE members SET revoked_at=null WHERE user_id=$1', [reviewer])
+    const pair = await Promise.allSettled([approve(), approve()])
+    assert.equal(pair.filter((x) => x.status === 'fulfilled').length, 1)
+    assert.equal((await store.cases.list(delegate)).length, 0)
+    assert.equal((await cases())[0].decisions.length, 2)
+    const publish = () => act({ action: 'publish', version: 3, confirmed: true })
+    assert.equal((await publish()).statusCode, 409)
+    const verified = () => act({ action: 'verify', version: 5, note: '已逐项核对标签与评论' })
+    assert.equal((await verified()).statusCode, 409)
+    await client.query("update issue_cases set status='unknown' where id=$1", [draft.id])
+    await store.cases.complete(draft.id, 'blocked')
+    assert.equal((await cases())[0].status, 'approved')
+    await client.query("update issue_cases set status='unknown' where id=$1", [draft.id])
+    await store.cases.complete(draft.id, 'partial')
+    assert.equal((await cases())[0].decisions[0].action, 'partial')
+    assert.equal((await verified()).statusCode, 409)
+    await client.query("update issue_cases set updated_at=now()-interval '11 minutes' where id=$1", [
+      draft.id,
+    ])
+    await client.query("update github_issues set body='updated' where repo_id=$1", [repoId])
+    assert.ok((await cases())[0].stale)
+    assert.deepEqual(
+      (await Promise.all([verified(), verified()])).map((x) => x.statusCode).sort(),
+      [200, 409],
+    )
+    assert.equal((await cases())[0].status, 'published')
+    assert.equal((await publish()).statusCode, 409)
+  } finally {
+    if (original === undefined) delete process.env.MEROWL_AI_ENDPOINTS
+    else process.env.MEROWL_AI_ENDPOINTS = original
+  }
+}

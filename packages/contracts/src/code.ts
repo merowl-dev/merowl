@@ -1,6 +1,10 @@
 import { z } from 'zod'
 import { gitRef } from './repositories'
-export const indexRequest = z.strictObject({ ref: gitRef, includeSource: z.literal(true) })
+export const indexRequest = z.strictObject({
+  ref: gitRef,
+  includeSource: z.literal(true),
+  installation: z.boolean().optional(),
+})
 export const codeScope = z.object({ workspaceId: z.string().uuid(), repoId: z.string().uuid() })
 export const snapshotPath = codeScope.extend({ snapshotId: z.string().uuid() })
 export const filePath = snapshotPath.extend({ fileId: z.string().uuid() })

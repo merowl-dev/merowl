@@ -1,3 +1,5 @@
+import { issueStore } from './issues'
+export { issueStore, fingerprint } from './issues'
 import { githubStore } from './github'
 export { githubStore } from './github'
 import { intelligenceStore } from './intelligence'
@@ -57,6 +59,7 @@ export function createStore(
       .limit(limit)
   }
   return {
+    cases: issueStore(pool, RepositoryError),
     github: githubStore(pool, RepositoryError),
     repositories: repositoryStore(pool),
     intelligence: intelligenceStore(pool, RepositoryError),
