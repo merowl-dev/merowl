@@ -37,6 +37,15 @@ export type AIModel = Rate & {
 type Snippet = { fileId: string; path: string; oid: string; line: number; endLine: number; excerpt: string }
 export type Proof = Snippet & { digest: string; id: string }
 export type InvestigationContext = {
+  reviewer?: {
+    id: string
+    model: string
+    endpoint: string
+    primary: string
+    credentialVersion: number
+    version: number
+  }
+  adaptive?: boolean
   issue?: IssueStamp
   materialId?: string | null
   mode?: 'extract' | 'knowledge'
@@ -49,6 +58,7 @@ export type InvestigationContext = {
   trace?: string[]
 }
 type Next = {
+  refine?: boolean
   id: string
   estimate: number
   ceiling: number
@@ -59,7 +69,7 @@ type Next = {
 type Ready = {
   issueTask?: boolean
   bot?: BotStamp | null
-  phase: 'plan' | 'report' | null
+  phase: 'plan' | 'refine' | 'report' | null
   analysisId: string | null
   context: InvestigationContext | null
   scope: Snapshot
@@ -136,6 +146,47 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
     if (expected !== undefined && expected !== row.credentialVersion)
       throw new Fail(409, 'CREDENTIAL_CHANGED')
     return row
+  }
+  async function reviewRoute(c: PoolClient, s: Snapshot, primary: string) {
+    const route = (
+      await c.query<{ model_id: string; version: number }>(
+        "SELECT model_id,version FROM ai_routes WHERE workspace_id=$1 AND repo_id=$2 AND task='issue_review' AND model_id IS NOT NULL",
+        [s.workspaceId, s.repoId],
+      )
+    ).rows[0]
+    if (!route) return
+    const target = await model(c, s, route.model_id, 'issue_review')
+    if (
+      target.id === primary ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(new URL(target.endpoint).hostname) ||
+      Number(target.input) ||
+      Number(target.output) ||
+      target.credentialId
+    )
+      throw new Fail(409, 'REVIEW_MODEL_DENIED')
+    return {
+      id: target.id,
+      model: target.model,
+      endpoint: target.endpoint,
+      primary,
+      credentialVersion: target.credentialVersion ?? 1,
+      version: route.version,
+    }
+  }
+  async function verifyReview(c: PoolClient, s: Snapshot, context: InvestigationContext, modelId: string) {
+    const stamp = context.reviewer
+    if (!stamp) return modelId
+    const target = await reviewRoute(c, s, stamp.primary)
+    if (
+      !target ||
+      target.id !== modelId ||
+      target.version !== stamp.version ||
+      target.endpoint !== stamp.endpoint ||
+      target.model !== stamp.model
+    )
+      throw new Fail(409, 'BINDING_CHANGED')
+    await model(c, s, stamp.primary, 'issue')
+    return stamp.primary
   }
   async function log(c: PoolClient, s: Member, op: string, id: string) {
     await c.query(
@@ -610,7 +661,15 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
           )
         m.issueTask = !!issue
         const quote = price(m, usable, rules)
-        if (quote.context && issue) quote.context.issue = issue
+        if (quote.context && issue) {
+          quote.context.issue = issue
+          quote.context.reviewer = await reviewRoute(c, s, m.id)
+          quote.context.adaptive =
+            !!input.automatic &&
+            !Number(m.input) &&
+            !Number(m.output) &&
+            ['localhost', '127.0.0.1', '[::1]'].includes(new URL(m.endpoint).hostname)
+        }
         const {
           rows: [r],
         } = await c.query(
@@ -683,15 +742,17 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
         if (r.status !== 'preview' || !r.valid) throw new Fail(409, 'ESTIMATE_STALE')
         await current(c, s, r.context)
         if (r.context?.issue) await validateIssue(c, s, r.context.issue, Fail)
-        const task = r.context?.issue ? 'issue' : purpose(r.phase, r.context?.mode)
+        const review = r.phase === 'report' && r.context?.reviewer
+        const task = review ? 'issue_review' : r.context?.issue ? 'issue' : purpose(r.phase, r.context?.mode)
         const m = await model(c, s, r.model_id, task, r.credential_version)
+        const primary = review ? await verifyReview(c, s, r.context, m.id) : m.id
         if (r.bot)
           await checkRobot(
             c,
             s,
             r.bot,
-            task,
-            m.id,
+            review ? 'issue' : task,
+            primary,
             m.endpoint,
             !!r.context?.knowledge?.length,
             !!r.context?.automatic,
@@ -770,11 +831,16 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
           { ...member, repoId: q.repo_id, snapshotId: q.snapshot_id, keys: keys(member.workspaceId) },
           q.context,
         )
+        const review = q.phase === 'report' && q.context?.reviewer
         const m = await model(
           c,
           { ...member, repoId: q.repo_id, snapshotId: q.snapshot_id, keys: keys(member.workspaceId) },
           q.model_id,
-          q.context?.issue ? 'issue' : purpose(q.phase, q.context?.mode, q.batch_id),
+          review
+            ? 'issue_review'
+            : q.context?.issue
+              ? 'issue'
+              : purpose(q.phase, q.context?.mode, q.batch_id),
           q.credential_version,
         )
         if (q.context?.issue)
@@ -784,13 +850,21 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
             q.context.issue,
             Fail,
           )
+        const primary = review
+          ? await verifyReview(
+              c,
+              { ...member, repoId: q.repo_id, snapshotId: q.snapshot_id, keys: keys(member.workspaceId) },
+              q.context,
+              m.id,
+            )
+          : m.id
         if (q.bot)
           m.bot = await checkRobot(
             c,
             { ...member, repoId: q.repo_id, snapshotId: q.snapshot_id, keys: keys(member.workspaceId) },
             q.bot,
             q.context?.issue ? 'issue' : purpose(q.phase, q.context?.mode, q.batch_id),
-            m.id,
+            primary,
             m.endpoint,
             !!q.context?.knowledge?.length,
             !!q.context?.automatic,
@@ -894,9 +968,10 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
         }
         if (ok && result.next) {
           const n = result.next
+          const reviewer = n.refine ? undefined : n.context.reviewer
           await c.query(
             `INSERT INTO code_questions(id,workspace_id,repo_id,snapshot_id,actor_id,model_id,question,evidence,estimate,ceiling,reserved,analysis_id,phase,context,credential_version,bot)
-          SELECT $2,workspace_id,repo_id,snapshot_id,actor_id,model_id,question,$3,$4,$5,$6,analysis_id,'report',$7,credential_version,bot FROM code_questions WHERE id=$1 AND phase='plan'`,
+          SELECT $2,workspace_id,repo_id,snapshot_id,actor_id,coalesce($8::uuid,model_id),question,$3,$4,$5,$6,analysis_id,$9,$7,coalesce($10::int,credential_version),bot FROM code_questions WHERE id=$1 AND (phase='plan' OR (phase='refine' AND $9='report'))`,
             [
               id,
               n.id,
@@ -905,6 +980,9 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
               n.ceiling,
               n.reserved,
               JSON.stringify(n.context),
+              reviewer?.id,
+              n.refine ? 'refine' : 'report',
+              reviewer?.credentialVersion,
             ],
           )
         }
@@ -913,10 +991,10 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
     async expired() {
       await pool.query("DELETE FROM knowledge_batches WHERE status='preview' AND expires<now()")
       await pool.query(
-        "UPDATE code_questions SET status='failed',failure='EXPIRED' WHERE phase='report' AND status='preview' AND expires<now()",
+        "UPDATE code_questions SET status='failed',failure='EXPIRED' WHERE phase IN ('refine','report') AND status='preview' AND expires<now()",
       )
       await pool.query(
-        "DELETE FROM code_questions WHERE batch_id IS NULL AND status='preview' AND expires<now() AND phase IS DISTINCT FROM 'report'",
+        "DELETE FROM code_questions WHERE batch_id IS NULL AND status='preview' AND expires<now() AND (phase IS NULL OR phase='plan')",
       )
       return (
         await pool.query<{

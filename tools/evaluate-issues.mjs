@@ -109,15 +109,28 @@ for (const [ext, head, init, a, b, decision, end, reset] of cases) {
     score('安全降级', ext + name, r.level === 0 && !r.anchor && !r.tests.length)
   }
   if (live) {
+    const plan=fact?{tool:'symbol',query:'evaluate',hypothesis:'独立复核，不预设结论。',check:'第 '+fact.branches.join('、')+' 行依次检查输入条件，满足时向 '+fact.name+' 追加一项。第 '+fact.line+' 行在列表为空时 '+fact.decision+' 为 true，否则为 false。按题中实参分别核对。'}:undefined
     const result = await gateway(endpoint).complete(
       process.env.MEROWL_EVAL_MODEL,
-      investigationSystem(instructions.report, null, true),
-      analysisPrompt(question, proofs),
+      investigationSystem(instructions.report, null, true) +
+        ' 评估要求：summary 必须以 ok=true 或 ok=false 起始，按代码选择其中一个。',
+      analysisPrompt(question, proofs,plan),
       outputLimit.report,
       true,
     )
     const r = report(result.text ?? '', proofs, question, new Set(['E1']))
-    console.log(ext,JSON.stringify({level:r.level,warnings:r.warnings,kind:r.triage?.kind,expectedBoolean:/ok\s*=\s*false/i.test(r.summary)}))
+    console.log(
+      ext,
+      JSON.stringify({
+        summary: r.summary.slice(0,100),level: r.level,
+        warnings: r.warnings,
+        kind: r.triage?.kind,
+        expectedBoolean: /ok\s*=\s*false/i.test(r.summary),
+      }),
+    )
+    score('模型引用', ext, r.level >= 2)
+    score('模型分类', ext, r.triage?.kind === 'question')
+    score('模型布尔答案', ext, /^ok\s*=\s*false\b/i.test(r.summary))
     score('模型结果', ext, r.level >= 2 && /ok\s*=\s*false/i.test(r.summary) && r.triage.kind === 'question')
   }
 }

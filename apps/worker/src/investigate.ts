@@ -42,10 +42,29 @@ export async function recheck(source: Source, run: Run, store: ReturnType<typeof
 }
 
 // 工具参数只能是检索词或本次快照内已有的标识符。禁止模型指定 URL、路径或命令。
-export async function investigate(source: Source, run: Run, plan: Plan) {
+export function needsRefinement(
+  phase: string | null,
+  adaptive: boolean,
+  complete: number,
+  hasEvidence: boolean,
+) {
+  return phase === 'plan' && adaptive && complete === 0 && hasEvidence
+}
+export async function investigate(source: Source, run: Run, plan: Plan, refine = false) {
   const s = run.scope,
     snapshot = s.snapshotId
-  const trace: string[] = []
+  const trace: string[] = [...(run.context?.trace ?? [])]
+  const phase = refine ? 'refine' : 'report'
+  const reviewer = !refine ? run.context?.reviewer : undefined
+  const rates = reviewer ? { ...run, input: '0', output: '0' } : run
+  if (run.issueTask)
+    trace.push(
+      refine
+        ? '缺少完整定义，追加一次检索规划'
+        : run.phase === 'refine'
+          ? '补查已达上限，进入最终复核'
+          : '直接进入复核',
+    )
   const retained: ContextItem[] = []
   const first = run.evidence[0]
   if (run.issueTask) {
@@ -59,7 +78,7 @@ export async function investigate(source: Source, run: Run, plan: Plan) {
   }
   const fits = (items: ContextItem[]) => {
     try {
-      phaseQuote('report', run.question, items, run, plan, run.context?.knowledge)
+      phaseQuote(phase, run.question, items, rates, plan, run.context?.knowledge)
       return true
     } catch {
       return false
@@ -230,7 +249,13 @@ export async function investigate(source: Source, run: Run, plan: Plan) {
   if (!run.context) throw Error('MISSING_CONTEXT')
   return {
     id: randomUUID(),
-    ...phaseQuote('report', run.question, items, run, plan, run.context?.knowledge),
-    context: { ...run.context, plan, trace },
+    refine,
+    ...phaseQuote(phase, run.question, items, rates, plan, run.context?.knowledge),
+    context: {
+      ...run.context,
+      ...(reviewer ? { model: reviewer.model, endpoint: reviewer.endpoint } : {}),
+      plan,
+      trace,
+    },
   }
 }

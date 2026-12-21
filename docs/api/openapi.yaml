@@ -746,6 +746,7 @@ paths:
                           - extract
                           - batch
                           - issue
+                          - issue_review
                           - pr
                         modelId:
                           oneOf:
@@ -971,6 +972,7 @@ paths:
                           - extract
                           - batch
                           - issue
+                          - issue_review
                           - pr
                         modelId:
                           oneOf:
@@ -1239,6 +1241,7 @@ paths:
                   - extract
                   - batch
                   - issue
+                  - issue_review
                   - pr
                 modelId:
                   oneOf:
@@ -5004,6 +5007,7 @@ components:
           phase:
             enum:
             - plan
+            - refine
             - report
           analysisId:
             $ref: '#/components/schemas/Id'

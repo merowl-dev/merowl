@@ -1,4 +1,4 @@
-import { investigate, recheck } from './investigate'
+import { investigate, recheck, needsRefinement } from './investigate'
 import { repositoryStore } from '@merowl/storage'
 import {
   investigationSystem,
@@ -123,9 +123,19 @@ export function startQuestions(pool: Pool, connection: ConnectionOptions) {
         }
         try {
           const complete = await recheck(source, config, store)
-          if (phase === 'plan') {
+          if (phase === 'plan' || phase === 'refine') {
             const plan = readPlan(result.text, keywords(config.question)[0] ?? '')
-            const next = await investigate(source, config, plan)
+            const next = await investigate(
+              source,
+              config,
+              plan,
+              needsRefinement(
+                phase,
+                !!config.context?.adaptive && !!config.issueTask && free,
+                complete.size,
+                config.evidence.length > 0,
+              ),
+            )
             await store.finish(id, { ...bill, answer: plan.hypothesis, next }, 'sending')
             // 仅针对明确授权的本机模型自动继续，审批失败时留下可审阅的报价。
             if (

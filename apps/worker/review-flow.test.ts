@@ -1,4 +1,5 @@
 import { test, expect } from 'vitest'
+import { needsRefinement } from './src/investigate'
 import { branchFacts } from '@merowl/analysis'
 import { windows, enclosingFunction } from './src/review-flow'
 test('独立追加条件与最终判空，提前退出和中途清空不能套用', async () => {
@@ -35,4 +36,12 @@ test('完整函数内的局部函数不能抢占目标，局部窗口按重叠�
   expect(enclosingFunction([inner, top], 24, 68)).toEqual(top)
   expect(enclosingFunction([inner, top], 45, 47)).toEqual(inner)
   expect(enclosingFunction([inner, top], 21, 30)).toEqual(top)
+})
+
+test('仅授权的初筛缺失完整函数时补查一次', () => {
+  expect(needsRefinement('plan', true, 0, true)).toBe(true)
+  expect(needsRefinement('plan', false, 0, true)).toBe(false)
+  expect(needsRefinement('refine', true, 0, true)).toBe(false)
+  expect(needsRefinement('plan', true, 1, true)).toBe(false)
+  expect(needsRefinement('plan', true, 0, false)).toBe(false)
 })

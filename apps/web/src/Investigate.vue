@@ -70,6 +70,7 @@ const problem: Record<string, string> = {
   BOT_CHANGED: '机器人配置已失效，请刷新后重新预览。',
   BOT_DENIED: '当前机器人无此任务、资料或模型权限。',
   CONTEXT_LIMIT: '机器人提示和材料过长，请缩短后重新预览。',
+  REVIEW_MODEL_DENIED: '复核模型须为不同的本地零费率模型且无需凭证。',
   BINDING_CHANGED: '仓库任务绑定已变化，请刷新后重新选择模型。',
   CREDENTIAL_CHANGED: '凭证已停用或轮换，请刷新并重新预览。',
   MODEL_DISABLED: '模型不可用。',
@@ -286,7 +287,7 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
         </div>
         <p v-if="!models.length && !busy">请先在「模型与用量」添加可用模型。</p>
         <label v-if="local && (!activeBot || activeBot.mode === 'auto')"
-          ><input type="checkbox" v-model="auto" /> 允许本地模型自动读取本快照的新增证据并完成第二轮</label
+          ><input type="checkbox" v-model="auto" /> 允许本地模型自动补查和复核（最多三轮）</label
         >
         <small
           >{{
@@ -307,7 +308,8 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
           <span
             >{{ r.question.slice(0, 65)
             }}<small
-              >{{ new Date(r.createdAt).toLocaleString() }} · {{ r.phase === 'plan' ? '初筛' : '复核' }} ·
+              >{{ new Date(r.createdAt).toLocaleString() }} ·
+              {{ r.phase === 'plan' ? '初筛' : r.phase === 'refine' ? '补查' : '复核' }} ·
               {{ words[r.status] }}</small
             ></span
           >
@@ -346,8 +348,18 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
           >需要补充的问题已汇总至「知识库 → 待确认」。确认后可重新分析。</small
         >
         <small>{{ round.context.model }} · {{ round.context.endpoint }} · {{ commit.slice(0, 12) }}</small>
+        <small v-if="round.context.reviewer"
+          >独立复核模型 · {{ round.context.reviewer.model }}（{{ round.context.reviewer.endpoint }}）</small
+        >
+        <small v-if="round.context.adaptive">缺少完整定义时最多追加一轮本地零费率补查。</small>
         <div v-for="r in active.rounds" :key="r.id" class="stage">
-          <b>{{ r.phase === 'plan' ? '01  初筛与工具规划' : '02  证据复核与修复方案' }}</b>
+          <b>{{
+            r.phase === 'plan'
+              ? '初筛与工具规划'
+              : r.phase === 'refine'
+                ? '补充检索规划'
+                : '证据复核与修复方案'
+          }}</b>
           <span>{{ states[r.status] }}</span>
           <small
             >{{ r.inputTokens ?? '–' }} 输入 / {{ r.outputTokens ?? '–' }} 输出 ·
@@ -483,7 +495,7 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
         <h2>{{ round.status === 'preview' ? '核对发送内容' : '证据与源码' }}</h2>
         <p v-if="round.status === 'preview'">
           本轮预估输入 {{ round.estimate }} Token，预留 ¥{{ Number(round.reserved) }}。{{
-            round.phase === 'plan' ? '两轮预计最多预留 ¥' + Number(round.context.limit) + '。' : ''
+            round.phase === 'plan' ? '全程预计最多预留 ¥' + Number(round.context.limit) + '。' : ''
           }}{{ round.context.automatic ? '已允许本地自动复核。' : '每轮分别确认。' }} 报价有效至
           {{ new Date(round.expires).toLocaleTimeString() }}。将发送问题、相对路径、片段及已有假设。
         </p>
@@ -496,7 +508,13 @@ const toolNames: Record<string, string> = { symbol: '定义', call: '调用', te
           <pre>{{ e.excerpt }}</pre>
         </div>
         <button v-if="round.status === 'preview'" class="anx-btn primary" :disabled="busy" @click="send">
-          {{ round.phase === 'plan' ? '确认开始排查' : '确认复核并生成报告' }}
+          {{
+            round.phase === 'plan'
+              ? '确认开始排查'
+              : round.phase === 'refine'
+                ? '确认补查'
+                : '确认复核并生成报告'
+          }}
         </button>
       </section>
     </template>

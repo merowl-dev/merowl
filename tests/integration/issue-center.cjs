@@ -26,6 +26,12 @@ module.exports = async ({ client, call, get, base, repoId, session, store, remot
       post(path + '/estimate', { question: 'read 返回错误，请定位原因', modelId: model.json().id, issue })
     assert.equal((await quote()).statusCode, 409)
     await client.query("update github_issues set state='open' where repo_id=$1", [repoId])
+    const review=await call('POST',base+'/models',{endpoint,model:'independent-fixture',input:0,output:0,budget:0},session)
+    assert.equal(review.statusCode,201,review.body)
+    const route=async id=>client.query("INSERT INTO ai_routes(workspace_id,repo_id,task,model_id) SELECT workspace_id,id,'issue_review',$2 FROM repositories WHERE id=$1 ON CONFLICT(workspace_id,repo_id,task) DO UPDATE SET version=ai_routes.version+1,model_id=$2",[repoId,id])
+    await route(model.json().id)
+    assert.equal((await quote()).statusCode,409)
+    await route(review.json().id)
     const preview = await quote()
     assert.equal(preview.statusCode, 200, preview.body)
     const a = preview.json()
@@ -53,13 +59,15 @@ module.exports = async ({ client, call, get, base, repoId, session, store, remot
       a.id,
       {
         ...bill,
-        next: { id, evidence: a.evidence, context: job.context, estimate: 1, ceiling: 2, reserved: '0.0001' },
+        next: { id, evidence: a.evidence, context: {...job.context,model:'independent-fixture'}, estimate: 1, ceiling: 2, reserved: '0' },
       },
       'sending',
     )
-    await start({ id })
+    const reviewing=await start({id})
+    assert.equal(reviewing.modelId,review.json().id)
+    assert.equal(reviewing.context.reviewer.primary,model.json().id)
     const data = { kind: 'bug', priority: 'P2', labels: ['bug'], reply: '谢谢反馈，我们会继续核实。' }
-    await store.intelligence.finish(id, { ...bill, result: { triage: data } }, 'sending')
+    await store.intelligence.finish(id, { ...bill,cost:'0', result: { triage: data } }, 'sending')
     const cases = async () => (await read('/issues/cases')).items
     const [draft] = await cases()
     assert.equal(draft.status, 'draft')

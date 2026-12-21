@@ -3,7 +3,7 @@ import { endpointRequest } from './intelligence'
 const id = z.string().uuid()
 const version = z.number().int().min(0).max(2147483646)
 const amount = z.number().finite().min(0).max(100000000).multipleOf(0.0001)
-export const task = z.enum(['default', 'ask', 'analysis', 'extract', 'batch', 'issue', 'pr'])
+export const task = z.enum(['default', 'ask', 'analysis', 'extract', 'batch', 'issue', 'issue_review', 'pr'])
 export type Task = z.infer<typeof task>
 export const discoverInput = endpointRequest
   .extend({ credentialId: id.optional() })

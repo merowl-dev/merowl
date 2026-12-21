@@ -55,9 +55,11 @@ export type AnalysisReport = {
   warnings: string[]
 }
 export type Round = Omit<Answer, 'context' | 'result'> & {
-  phase: 'plan' | 'report'
+  phase: 'plan' | 'refine' | 'report'
   analysisId: string
   context: {
+    reviewer?: { model: string; endpoint: string }
+    adaptive?: boolean
     issue?: { number: number; updatedAt: string }
     knowledge?: import('./knowledge').KnowledgeRef[]
     automatic: boolean
