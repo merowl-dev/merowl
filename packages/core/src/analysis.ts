@@ -129,7 +129,13 @@ function conflictingAssertions(summary: string, reply: string) {
     assertions(reply).some((b) => a[1] === b[1] && a[2]?.toLowerCase() !== b[2]?.toLowerCase()),
   )
 }
-export function report(raw: string, items: Proof[], issueQuestion?: string, complete?: ReadonlySet<string>) {
+export function report(
+  raw: string,
+  items: Proof[],
+  issueQuestion?: string,
+  complete?: ReadonlySet<string>,
+  expected?: { id: string; value: string },
+) {
   const data = object(raw)
   const warnings: string[] = []
   const safe = (s: unknown) => citations(text(s), items).answer
@@ -152,6 +158,12 @@ export function report(raw: string, items: Proof[], issueQuestion?: string, comp
   if (issueQuestion) {
     if (conflictingAssertions(safe(data.summary), safe(data.reply)))
       warnings.push('摘要与回复中的布尔结果冲突')
+    if (
+      expected &&
+      anchor?.id === expected.id &&
+      [data.summary, data.reply].some((v) => conflictingAssertions(expected.value, safe(v)))
+    )
+      warnings.push('布尔实参与分支判空结果冲突，需人工复核')
     if (!verified(items)) warnings.push('证据摘要或顺序不一致')
     if (!support.some((id) => complete?.has(id))) warnings.push('引用未覆盖完整函数，需补充上下文')
     else if (!anchor) warnings.push('关键判断未能在引用的完整函数中逐字核对')

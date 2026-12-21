@@ -5021,6 +5021,17 @@ components:
             properties:
               automatic:
                 type: boolean
+              adaptive:
+                type: boolean
+              reviewer:
+                type: object
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+                  endpoint:
+                    type: string
+                  model:
+                    type: string
               model:
                 type: string
               endpoint:

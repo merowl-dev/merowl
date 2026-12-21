@@ -209,3 +209,5 @@ export async function branchFacts(path: string, excerpt: string, line: number) {
 }
 
 export { moduleGraph } from './graph'
+
+export { literalDecision } from './literal-decision'

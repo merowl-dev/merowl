@@ -14,6 +14,7 @@ import {
   report,
   keywords,
 } from '@merowl/core'
+import { literalDecision } from '@merowl/analysis'
 import { flowFor } from './review-flow'
 import { Queue, Worker, type ConnectionOptions } from 'bullmq'
 import { intelligenceStore, RepositoryError } from '@merowl/storage'
@@ -149,14 +150,23 @@ export function startQuestions(pool: Pool, connection: ConnectionOptions) {
                 .catch(() => undefined)
             }
           } else {
+            const primary = config.evidence[0]
+            const facts =
+              config.issueTask && primary && complete.has(primary.id) ? await flowFor(primary) : undefined
+            const expected =
+              facts && primary
+                ? literalDecision(primary.excerpt, primary.line, config.question, facts)
+                : undefined
             const structured = report(
               result.text,
               config.evidence,
               config.issueTask ? config.question : undefined,
               complete,
+              expected && primary ? { id: primary.id, value: expected } : undefined,
             )
             const ref = config.evidence.find((e) => e.id === structured.anchor?.id)
-            const control = config.issueTask && ref ? await flowFor(ref) : undefined
+            const control =
+              config.issueTask && ref ? (ref === primary ? facts : await flowFor(ref)) : undefined
             if (
               control &&
               structured.anchor &&
