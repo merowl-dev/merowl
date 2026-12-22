@@ -180,3 +180,7 @@ psql -v ON_ERROR_STOP=1 -d merowl_design_test -f docs/database/runtime-checks.sq
 ## M3-02 第五批
 
 0015_refine 扩展 code_questions_phase_check，允许 plan、refine 和 report，保留每个分析每阶段唯一约束。升级前暂停任务并备份，先迁移再启动 API 与 Worker。旧版查询不能正确处理 refine，若已存在该阶段记录，请恢复配套旧版备份到独立库，勿删除分析与计费记录。回退前取消独立复核路由或保持分析暂停。
+
+## M3-03 手动 PR 审查首批
+
+[迁移 0016](../../packages/storage/migrations/0016_pr_review.sql) 放宽 `github_work.kind` 以加入 `pulls`，新增 `github_pulls`、`github_pull_links`、`github_pull_files` 与 `pull_reviews` 表，并增加 PR 同步唯一部分索引、审查版本唯一索引、历史索引和排队索引。`pull_reviews` 复用 `ai_attempts` 预留记录，报告与费用随审查版本保留，随仓库解绑删除。升级前停止 API 与 Worker、确认无在途任务并备份；旧版进程不认识 `pulls` 任务类型，需统一升级。回退时停止服务并保留审查与计费记录，旧版无对应表，应按[发布手册](../quality/release.md)还原迁移前备份到独立库，或保留新版；恢复与验证见 [ADR 0027](../decisions/0027-pr-review.md)。

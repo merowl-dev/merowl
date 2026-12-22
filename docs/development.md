@@ -119,3 +119,7 @@ docker compose down
 ## M3-01 GitHub 公开试点
 
 备份后统一升级至 0012。设置 API 与 Worker 的公开仓库允许清单，参见[配置与验收](github-pilot.md)。
+
+## M3-03 手动 PR 审查首批
+
+停止 API 与 Worker，备份数据库后执行 `pnpm db:migrate` 至 0016，统一升级 API、Worker 与 Web，旧版进程不能与新版混跑。准备已接入 GitHub 的仓库、当前源码索引快照、已同步的 open Issue 和可用模型；使用安装授权同步 PR 前需在 GitHub App 增加 `Pull requests: Read` 并重新核验。参见[操作与限制](pr-review.md) · [首批验收记录](quality/m3-03-first.md) · [ADR 0027](decisions/0027-pr-review.md)。

@@ -34,6 +34,10 @@
 - 签名事件持久化后由 Worker 异步消费。仓库映射一致且命中的 Issue 事件可发起安装授权同步，同一仓库同时只允许一个 Issue 同步任务。安装撤权与暂停即时处理，不等待普通事件。
 - 公开 GitHub REST 额度有限。遇 RATE_LIMIT 等待额度恢复，避免反复重试。文件树截断、超大索引或中途失败保留旧快照。源码读取按未缓存对象逐个获取；大仓库请先评估配额与任务窗口。
 - Issue 每次最多 10 页、每页 100 项，含 GitHub 返回的 PR 在内。超过上限或翻页失败保留旧列表。暂未导入讨论串、附件、关联 PR 和完整编辑历史。
-- 在「项目仓库」解绑会清除相应快照、缓存、Issue 与同步任务；GitHub App 的远端卸载需另行完成。
+- 在「项目仓库」解绑会清除相应快照、缓存、Issue、PR 同步/关联/文件、PR 审查历史与同步任务；GitHub App 的远端卸载需另行完成。
+
+## PR 同步与手动审查
+
+[手动 PR 审查](pr-review.md)支持在一个 GitHub 仓库中手动同步 PR、显式关联 Issue、预估并排队生成版本化审查报告，报告只保存在本地，不评论、不批准、不合并。安装授权同步 PR 需在 GitHub App 增加 `Pull requests: Read` 并重新核验仓库授权，PR 令牌与 Issue 令牌按范围隔离；公开同步仍可使用但受匿名 API 额度限制。PR 列表最多 200 条，仅比较最近 10 个打开 PR，每 PR 最多 80 个文件与 3000 字符补丁，关闭/合并 PR 保留上次差异。详见[首批验收记录](quality/m3-03-first.md)与 [ADR 0027](decisions/0027-pr-review.md)。
 
 [设计决策](decisions/0020-github.md) · [试点实测](quality/m3-01.md) · [GitHub 官方安装令牌说明](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) · [GitHub Issue API](https://docs.github.com/en/rest/issues/issues)

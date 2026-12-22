@@ -2,7 +2,7 @@
 
 Merowl 帮助维护者从用户描述找到可核查的代码位置，交付开发任务，再对照原始需求审查修复并跟踪发布效果。服务个人开发者、开源团队和企业，共用自托管与官方 SaaS 的核心能力。
 
-六个专题和[八项技术基线](decisions/0001-baseline.md)已确认。正式后台已接入本地身份、[只读 Git](local-git.md)和[代码快照检索](code-browser.md)。已开放[源码关系与受控问答](model-quickstart.md)，支持[两轮问题分析和任务交接](issue-analysis.md)，已支持[独立知识中心、混合检索、冲突裁决与引用问答](project-knowledge.md)，已提供[批次初始化及关系图](initialization.md)，已开放[多凭证绑定与预算控制](model-policy.md)，已接入[手动机器人问答和问题分析](bot-guide.md)，已提供[机器人第二批管理能力](bot-operations.md)，已接入 [GitHub 公开仓库试点](github-pilot.md)，已支持 [Issue 中心与人工审批](issue-center.md)，当前试点只读。按[路线图与需求清单](roadmap.md)了解取舍，按[v0.1.0 PRD](v0.1-plan.md)验收，按[工程设计](architecture.md)和[开发任务](backlog.md)推进。
+六个专题和[八项技术基线](decisions/0001-baseline.md)已确认。正式后台已接入本地身份、[只读 Git](local-git.md)和[代码快照检索](code-browser.md)。已开放[源码关系与受控问答](model-quickstart.md)，支持[两轮问题分析和任务交接](issue-analysis.md)，已支持[独立知识中心、混合检索、冲突裁决与引用问答](project-knowledge.md)，已提供[批次初始化及关系图](initialization.md)，已开放[多凭证绑定与预算控制](model-policy.md)，已接入[手动机器人问答和问题分析](bot-guide.md)，已提供[机器人第二批管理能力](bot-operations.md)，已接入 [GitHub 公开仓库试点](github-pilot.md)，已支持 [Issue 中心与人工审批](issue-center.md)和[手动 PR 审查首批](pr-review.md)，当前试点只读。按[路线图与需求清单](roadmap.md)了解取舍，按[v0.1.0 PRD](v0.1-plan.md)验收，按[工程设计](architecture.md)和[开发任务](backlog.md)推进。
 
 ## 已确认的需求
 
