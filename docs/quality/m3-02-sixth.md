@@ -33,13 +33,14 @@
 | 远程模型两轮分析与审批 | Issue 中心 #2 使用 `https://api.deepseek.com/v1` 的 `deepseek-chat` 完成两轮分析（两次调用均结算：1627/128 与 1557/291 输入/输出 Token），草稿提交后人工批准（版本 3），反馈记录为正确 |
 | 独立复核双模型与计费 | 仓库任务绑定为主模型 `deepseek-chat`（输入 0.04 / 输出 0.30 元每百万 Token，预算 10）与 Issue 独立复核 `glm-5.3-flash`（`https://leeapi.casuainess.cn/v1`，输入 0.15 / 输出 0.50，预算 10）；#2 的分析兼复核两次调用均结算：主模型 1627/118 Token 计 0.00010048 元，复核模型 1486/449 Token 计 0.00044740 元，按各自单价计费 |
 | 真实 Issue 事件直收 | GitHub `issues.opened` 与 `issues.labeled` 事件经公网直收并完成验签，Worker 记录事件计划（`matched: true`、`platformWrites: false`，机器人 v8），随后以安装令牌同步 Issue 至 3 条（含新建 #3）；平台写入保持关闭，`MEROWL_GITHUB_AUTO_ANALYZE=0` 未自动调用模型 |
+| 恢复切换与回滚演练 | 用服务器当前 `merowl` 的 `pg_dump -Fc` 备份执行 `deploy/restore-user.sh`：预检暂存库恢复并迁移通过（16/16，关键表行数一致，提示 1 条既有未结算调用）；`--apply` 完成备份、改名切换与服务/页面/队列探针检查；`--rollback` 切回 `merowl_before_20261222045441`，保留 `merowl_failed_20261222045454`，服务、初始化状态、页面与探针正常，关键表行数不变 |
 
 本次实测中官方 `deepseek-flash` 与 `deepseek-v4-pro` 为思考型模型（返回 `reasoning_tokens`），在规划/报告阶段耗尽 240/800 输出上限并返回 `OUTPUT_INCOMPLETE`；当前版本未适配思考模型，双模型验证改用非思考的 `deepseek-chat` 与 `glm-5.3-flash`。
 
 ## 未执行与待验收
 
 - 集成测试 `tests/integration/issue-center.cjs` 已补充“带凭证计费复核模型通过预览、停用凭证后拒绝”用例。2026-12-22 在本地 Docker 临时 `postgres:17-alpine` 空库执行 `pnpm test:integration` 通过（8/8）；未配置 `REDIS_HOST` 时无需 Redis。复核价格字段为 `numeric(14,4)` 字符串，测试改用数值断言。
-- 目标服务器上的 `deploy/restore-user.sh` 暂存恢复、`--apply` 切换与 `--rollback` 尚未演练；脚本只通过语法与静态检查，需按迁移方案在目标实例演练并记录。
+- 未使用本地试点数据执行跨机迁移（本次仅用服务器当前库备份验证恢复、切换与回滚）；演练核对后已清理 `merowl_failed_20261222045454`、`incoming/drill-20261222T045430Z.dump`、`backups/pre-restore-20261222045441.dump` 与 `data/pilot-restore.rolled-back-20261222045454`。
 - 自动事件排查未开启（`MEROWL_GITHUB_AUTO_ANALYZE=0`），未验证事件命中后自动调用模型分析；思考模型适配未实现。
 - 真实 Issue 样本目前只有公开试点仓库的少量工单，未达到测试规范要求的 10 组经许可历史 Issue 与修复 PR；`--live` 未对真实样本执行，避免改变“只发送合成内容”的承诺。
 - 平台评论和标签写入继续关闭；发布前停止、部分成功、结果未知和人工确认仅保留既有替身验证，未开展真实写入演练。
