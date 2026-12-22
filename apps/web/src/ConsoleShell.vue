@@ -14,6 +14,7 @@ import OverlayHost from './design/vue/overlay/OverlayHost.vue'
 import { closeAllOverlays, overlayState } from './design/vue/overlay/manager'
 import Models from './Models.vue'
 import IssueHub from './IssueHub.vue'
+import PrHub from './PrHub.vue'
 import GithubHub from './GithubHub.vue'
 import Bots from './Bots.vue'
 import KnowledgeHub from './KnowledgeHub.vue'
@@ -43,6 +44,7 @@ const pages = {
   bots: '机器人管理',
   github: 'GitHub 接入',
   issues: 'Issue 中心',
+  pulls: 'PR 审查',
   diagnostics: '实例诊断',
   security: '账号安全',
 }
@@ -57,6 +59,7 @@ const descriptions: Partial<Record<Page, string>> = {
   bots: '配置自动值守与问答机器人，明确范围与安全边界。',
   github: '将仓库分析结果与真实的 GitHub 协作流程连接起来。',
   issues: '从代码与仓库上下文中整理、评估和发布 Issue。',
+  pulls: '手动审查显式关联的 PR，核对改动证据、测试缺口与合入风险，仅生成本地报告。',
   models: '管理模型凭据、路由策略与用量限制。',
   diagnostics: '查看实例各服务的实时检查结果。',
 }
@@ -323,6 +326,15 @@ const sourceUrl = sourceOffer(import.meta.env.VITE_MEROWL_SOURCE_URL)
           >
             <Icon name="list" />Issue 中心
           </button>
+          <button
+            v-if="permissions.includes('repository.connect')"
+            type="button"
+            class="anx-sidenav__item sidenav-btn"
+            :aria-current="page === 'pulls' ? 'page' : undefined"
+            @click="navigate('pulls')"
+          >
+            <Icon name="code" />PR 审查
+          </button>
         </div>
         <div class="anx-sidenav__group">
           <span class="anx-sidenav__label">管理</span>
@@ -528,6 +540,12 @@ const sourceUrl = sourceOffer(import.meta.env.VITE_MEROWL_SOURCE_URL)
             :space="workspace.id"
             @open="openCode"
             @github="navigate('github')"
+            @error="(e) => emit('error', e)"
+          />
+          <PrHub
+            v-if="workspace && page === 'pulls' && permissions.includes('repository.connect')"
+            :key="workspace.id"
+            :space="workspace.id"
             @error="(e) => emit('error', e)"
           />
           <GithubHub
