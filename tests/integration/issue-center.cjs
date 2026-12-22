@@ -52,7 +52,7 @@ module.exports = async ({ client, call, get, base, repoId, session, store, remot
     const free = await quote()
     assert.equal(free.statusCode, 200, free.body)
     assert.equal(free.json().context.reviewer.model, 'independent-fixture')
-    assert.equal(free.json().context.reviewer.input, '0')
+    assert.equal(Number(free.json().context.reviewer.input), 0)
     const priced = await call(
       'POST',
       base + '/models',
@@ -70,8 +70,8 @@ module.exports = async ({ client, call, get, base, repoId, session, store, remot
     await route(priced.json().id)
     const pricedQuote = await quote()
     assert.equal(pricedQuote.statusCode, 200, pricedQuote.body)
-    assert.equal(pricedQuote.json().context.reviewer.input, '2')
-    assert.equal(pricedQuote.json().context.reviewer.output, '3')
+    assert.equal(Number(pricedQuote.json().context.reviewer.input), 2)
+    assert.equal(Number(pricedQuote.json().context.reviewer.output), 3)
     assert.ok(Number(pricedQuote.json().context.limit) > Number(pricedQuote.json().reserved))
     const listed = await (await get(base + '/models', session)).json()
     const credentialId = listed.items.find((m) => m.id === priced.json().id)?.credentialId
