@@ -3,7 +3,7 @@ import { allowedMounts, eventPlan } from '@merowl/core'
 import { botConfig, eventKinds } from '@merowl/contracts'
 import { z } from 'zod'
 import type { Pool } from 'pg'
-import { GithubFailure, githubReader } from './github'
+import { GithubFailure, githubReader, tokenManager } from './github'
 const sample = z.object({
   event: eventKinds,
   labels: z.array(z.string()),
@@ -30,10 +30,19 @@ export async function runGithub(store: ReturnType<typeof githubStore>, transport
           ? { grantId: c.grantId, appId: c.appId, installation: c.installation }
           : undefined
       if (job.grantId && !grant) throw new GithubFailure('SOURCE_DENIED')
-      const result = await githubReader(c.remote, grant, transport).issues(async () => {
+      const check = async () => {
         await store.context(job, keys())
         return true
-      })
+      }
+      const result =
+        job.kind === 'pulls'
+          ? await githubReader(
+              c.remote,
+              grant,
+              transport,
+              tokenManager(transport, Date.now, 'read', 'pull_requests'),
+            ).pulls(check)
+          : await githubReader(c.remote, grant, transport).issues(check)
       await store.publish(job, keys(), result)
     }
   } catch (e) {

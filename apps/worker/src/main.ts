@@ -2,6 +2,7 @@ import { startIssueAutomation } from './issue-auto'
 import { startPublication } from './issue-publication'
 import { startGithub } from './github-jobs'
 import { startQuestions } from './questions'
+import { startPrReviews } from './pr-reviews'
 import { startIndexer } from './indexer'
 import { Queue, Worker } from 'bullmq'
 import { drizzle } from 'drizzle-orm/node-postgres'
@@ -36,6 +37,7 @@ async function start() {
   const stopPublication = startPublication(pool)
   const closeGithub = startGithub(pool)
   const closeQuestions = startQuestions(pool, connection)
+  const closePrReviews = startPrReviews(pool, connection)
   const closeIndexer = startIndexer(pool, connection)
   const worker = new Worker(
     name,
@@ -52,6 +54,7 @@ async function start() {
     await stopPublication()
     await closeGithub()
     await closeQuestions()
+    await closePrReviews()
     await closeIndexer()
     await worker.close()
     await pool.end()

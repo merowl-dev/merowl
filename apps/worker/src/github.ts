@@ -5,6 +5,7 @@ import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { buildIndex } from './build-index'
 import { manifest } from './local-git'
+import { pullLinks } from '@merowl/core'
 import type { Remote, GithubIssue } from '@merowl/contracts'
 type Grant = { appId: string; installation: string; grantId: string }
 type Credentials = { token: string; expires: number }
@@ -24,10 +25,12 @@ export function tokenManager(
   transport: typeof fetch = fetch,
   now: () => number = Date.now,
   access: 'read' | 'write' = 'read',
+  scope: 'issues' | 'pull_requests' = 'issues',
 ) {
   const cache = new Map<string, Credentials>(),
     pending = new Map<string, Promise<Credentials>>()
-  const key = (g: Grant, r: Remote) => [g.appId, g.installation, g.grantId, r.remoteId].join(':')
+  const key = (g: Grant, r: Remote) =>
+    [g.appId, g.installation, g.grantId, r.remoteId, scope].join(':')
   async function issue(g: Grant, r: Remote) {
     const file = process.env.MEROWL_GITHUB_PRIVATE_KEY_FILE,
       client = process.env.MEROWL_GITHUB_CLIENT_ID
@@ -51,12 +54,16 @@ export function tokenManager(
     } catch {
       return bad('APP_KEY')
     }
+    const wanted = scope === 'pull_requests' ? 'read' : access
     const resp = await transport(url + '/app/installations/' + g.installation + '/access_tokens', {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(12000),
       headers: { ...headers, 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt },
-      body: JSON.stringify({ repository_ids: [Number(r.remoteId)], permissions: { issues: access } }),
+      body: JSON.stringify({
+        repository_ids: [Number(r.remoteId)],
+        permissions: scope === 'pull_requests' ? { pull_requests: wanted } : { issues: wanted },
+      }),
     })
     if (!resp.ok) return bad('TOKEN_DENIED')
     const d = z
@@ -71,8 +78,8 @@ export function tokenManager(
     if (
       !Number.isFinite(expires) ||
       expires <= now() + 60000 ||
-      d.permissions.issues !== access ||
-      Object.entries(d.permissions).some(([k, p]) => k !== 'issues' && p !== 'read') ||
+      d.permissions[scope] !== wanted ||
+      Object.entries(d.permissions).some(([k, p]) => k !== scope && p !== 'read') ||
       (d.repositories && (d.repositories.length !== 1 || String(d.repositories[0]?.id) !== r.remoteId))
     )
       return bad('TOKEN_SCOPE')
@@ -205,6 +212,159 @@ export function githubReader(
         if (!more) return { issues: [...result.values()], remaining, expires }
       }
       return bad('ISSUE_LIMIT')
+    },
+    async pulls(check: () => Promise<boolean>) {
+      await verify()
+      const pullItem = z.object({
+        number: id,
+        state: z.enum(['open', 'closed']),
+        title: z.string(),
+        body: z.string().nullable().optional(),
+        user: z.object({ login: z.string() }).nullable().optional(),
+        draft: z.boolean().optional(),
+        merged_at: z.string().nullable().optional(),
+        updated_at: z.string().datetime(),
+        base: z.object({ ref: z.string(), sha: oid }),
+        head: z.object({ ref: z.string(), sha: oid }),
+      })
+      const compareFile = z.object({
+        filename: z.string(),
+        previous_filename: z.string().nullable().optional(),
+        status: z.string(),
+        additions: z.number().int().min(0).max(1e9),
+        deletions: z.number().int().min(0).max(1e9),
+        changes: z.number().int().min(0).max(1e9),
+        patch: z.string().nullable().optional(),
+      })
+      const compare = z.object({
+        merge_base_commit: z.object({ sha: oid }),
+        files: z.array(compareFile).max(5000).default([]),
+        truncated: z.boolean().optional(),
+      })
+      type Sync = {
+        number: number
+        title: string
+        body: string
+        state: 'open' | 'closed'
+        merged: boolean
+        draft: boolean
+        author: string | null
+        baseRef: string
+        headRef: string
+        baseSha: string
+        headSha: string
+        mergeBaseSha: string | null
+        compareError: string | null
+        filesTruncated: boolean
+        totalFiles: number
+        updatedAt: string
+        links: ReturnType<typeof pullLinks>
+        files: {
+          path: string
+          previousPath: string | null
+          status: string
+          additions: number
+          deletions: number
+          changes: number
+          patch: string | null
+          truncated: boolean
+        }[]
+      }
+      const result: Sync[] = []
+      for (let page = 1; page <= 2; page++) {
+        if (!(await check())) bad('SOURCE_DENIED')
+        const { data, more } = await get(
+          '/pulls?state=all&sort=updated&direction=desc&per_page=100&page=' + page,
+        )
+        const items = z.array(pullItem).parse(data)
+        for (const item of items) {
+          const title = item.title.slice(0, 500),
+            body = (item.body ?? '').slice(0, 20000)
+          result.push({
+            number: item.number,
+            title,
+            body,
+            state: item.state,
+            merged: !!item.merged_at,
+            draft: !!item.draft,
+            author: item.user?.login.slice(0, 100) ?? null,
+            baseRef: item.base.ref.slice(0, 255),
+            headRef: item.head.ref.slice(0, 255),
+            baseSha: item.base.sha,
+            headSha: item.head.sha,
+            mergeBaseSha: null,
+            compareError: null,
+            filesTruncated: false,
+            totalFiles: 0,
+            updatedAt: item.updated_at,
+            links: pullLinks(title, body, item.number),
+            files: [],
+          })
+        }
+        if (!more || result.length >= 200) break
+      }
+      const validPath = (value: string) =>
+        value.length >= 1 &&
+        value.length <= 1024 &&
+        !/[\u0000\r\n]/.test(value) &&
+        !value.startsWith('/')
+      let compared = 0
+      for (const pull of result) {
+        if (pull.state !== 'open') continue
+        if (compared >= 10) {
+          pull.compareError = 'COMPARE_LIMIT'
+          continue
+        }
+        compared++
+        if (!(await check())) bad('SOURCE_DENIED')
+        try {
+          const raw = (
+            await get('/compare/' + pull.baseSha + '...' + pull.headSha)
+          ).data
+          const cmp = compare.parse(raw)
+          pull.mergeBaseSha = cmp.merge_base_commit.sha
+          pull.totalFiles = cmp.files.length
+          pull.filesTruncated = !!cmp.truncated || cmp.files.length > 80
+          for (const file of cmp.files.slice(0, 80)) {
+            if (!validPath(file.filename)) {
+              pull.filesTruncated = true
+              continue
+            }
+            let patch = file.patch ?? null
+            let truncated = false
+            if (patch !== null) {
+              const clean = patch.replace(/\u0000/g, '')
+              if (clean !== patch) truncated = true
+              if (clean.length > 3000) {
+                patch = clean.slice(0, 3000)
+                truncated = true
+              } else patch = clean
+            }
+            pull.files.push({
+              path: file.filename,
+              previousPath:
+                file.previous_filename && validPath(file.previous_filename)
+                  ? file.previous_filename
+                  : null,
+              status: file.status.slice(0, 32) || 'modified',
+              additions: file.additions,
+              deletions: file.deletions,
+              changes: file.changes,
+              patch,
+              truncated,
+            })
+          }
+        } catch (e) {
+          if (e instanceof GithubFailure) {
+            if (e.message === 'RATE_LIMIT' || e.message === 'SOURCE_DENIED') throw e
+            pull.compareError =
+              e.message === 'GITHUB_UNAVAILABLE' ? 'COMPARE_UNAVAILABLE' : 'COMPARE_DENIED'
+          } else if (e instanceof z.ZodError) pull.compareError = 'COMPARE_INVALID'
+          else throw e
+        }
+      }
+      const unique = [...new Map(result.map((p) => [p.number, p])).values()]
+      return { pulls: unique, remaining, expires }
     },
   }
 }
