@@ -200,6 +200,8 @@ export function repositoryStore(pool: Pool) {
         )
         await c.query('DELETE FROM issue_auto WHERE workspace_id=$1 AND repo_id=$2', values)
         await c.query('DELETE FROM github_work WHERE workspace_id=$1 AND repo_id=$2', values)
+        await c.query('DELETE FROM pull_reviews WHERE workspace_id=$1 AND repo_id=$2', values)
+        await c.query('DELETE FROM github_pulls WHERE workspace_id=$1 AND repo_id=$2', values)
         await c.query('DELETE FROM github_issues WHERE workspace_id=$1 AND repo_id=$2', values)
         await c.query('DELETE FROM github_grants WHERE workspace_id=$1 AND repo_id=$2', values)
         await c.query('DELETE FROM github_challenges WHERE workspace_id=$1 AND repo_id=$2', values)

@@ -999,8 +999,8 @@ export function intelligenceStore(pool: Pool, Fail: Failure) {
         await pool.query<{
           id: string
           status: 'reserved' | 'sending'
-        }>(`SELECT a.id,a.status FROM ai_attempts a LEFT JOIN code_questions q ON q.id=a.id
- WHERE (a.status='reserved' AND (q.id IS NULL OR q.expires<=now())) OR (a.status='sending' AND a.sent_at<now()-interval '3 minutes') LIMIT 100`)
+        }>(`SELECT a.id,a.status FROM ai_attempts a LEFT JOIN code_questions q ON q.id=a.id LEFT JOIN pull_reviews p ON p.id=a.id
+ WHERE p.id IS NULL AND ((a.status='reserved' AND (q.id IS NULL OR q.expires<=now())) OR (a.status='sending' AND a.sent_at<now()-interval '3 minutes')) LIMIT 100`)
       ).rows
     },
   }

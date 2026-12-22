@@ -3,6 +3,8 @@ export { issueStore, fingerprint } from './issues'
 import { githubStore } from './github'
 export { githubStore } from './github'
 import { intelligenceStore } from './intelligence'
+import { pullReviewStore } from './pull-reviews'
+export { pullReviewStore } from './pull-reviews'
 import { repositoryStore, RepositoryError } from './repositories'
 export { repositoryStore, RepositoryError } from './repositories'
 import { and, desc, eq, isNull, sql } from 'drizzle-orm'
@@ -63,6 +65,7 @@ export function createStore(
     github: githubStore(pool, RepositoryError),
     repositories: repositoryStore(pool),
     intelligence: intelligenceStore(pool, RepositoryError),
+    pulls: pullReviewStore(pool, RepositoryError),
     close: () => pool.end(),
     async migrate() {
       const client = await pool.connect()

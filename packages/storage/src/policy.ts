@@ -41,13 +41,39 @@ export async function recordHold(
  RETURNING a.project_id,a.credential_id`,
     [s.workspaceId, s.repoId, id, task],
   )
-  const row = rows.rows[0]
+  await holdLimit(c, s.workspaceId, s.repoId, task, rows.rows[0], Fail)
+}
+async function holdLimit(
+  c: PoolClient,
+  workspaceId: string,
+  repoId: string,
+  task: string,
+  row: { project_id: string; credential_id: string | null } | undefined,
+  Fail: Fail,
+) {
   if (!row) throw new Fail(409, 'ESTIMATE_STALE')
   const exceeded = await c.query(
     `SELECT 1 FROM (${limits}) x WHERE amount<used+held AND ((scope='workspace') OR (scope='repo' AND target=$2) OR (scope='task' AND target=$3) OR (scope='project' AND target=$4) OR (scope='credential' AND target=$5))`,
-    [s.workspaceId, s.repoId, task, row.project_id, row.credential_id],
+    [workspaceId, repoId, task, row.project_id, row.credential_id],
   )
   if (exceeded.rowCount) throw new Fail(429, 'BUDGET_EXHAUSTED')
+}
+// PR 审查等独立任务没有 code_questions，按 pull_reviews 回填归属后复用同一限额检查。
+export async function recordAttemptHold(
+  c: PoolClient,
+  s: { workspaceId: string; repoId: string; userId: string },
+  id: string,
+  task: string,
+  Fail: Fail,
+) {
+  const rows = await c.query<{ project_id: string; credential_id: string | null }>(
+    `UPDATE ai_attempts a SET task=$4,repo_id=p.repo_id,project_id=r.project_id,actor_id=p.actor_id,credential_id=m.credential_id,credential_version=p.credential_version
+ FROM pull_reviews p JOIN repositories r ON r.workspace_id=p.workspace_id AND r.id=p.repo_id JOIN ai_models m ON m.workspace_id=p.workspace_id AND m.id=p.model_id
+ WHERE a.id=p.id AND p.workspace_id=$1 AND p.repo_id=$2 AND p.actor_id=$3 AND p.id=$5 AND a.status='reserved'
+ RETURNING a.project_id,a.credential_id`,
+    [s.workspaceId, s.repoId, s.userId, task, id],
+  )
+  await holdLimit(c, s.workspaceId, s.repoId, task, rows.rows[0], Fail)
 }
 type Deps = {
   tx: <T>(fn: (c: PoolClient) => Promise<T>) => Promise<T>
@@ -250,6 +276,11 @@ export function policy({ tx, guard, log, Fail }: Deps) {
           cost,
         ])
         await c.query('UPDATE code_questions SET cost=$3 WHERE workspace_id=$1 AND id=$2', [
+          s.workspaceId,
+          id,
+          cost,
+        ])
+        await c.query('UPDATE pull_reviews SET cost=$3 WHERE workspace_id=$1 AND id=$2', [
           s.workspaceId,
           id,
           cost,

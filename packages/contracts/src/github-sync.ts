@@ -10,7 +10,7 @@ export type Remote = { fullName: string; remoteId: string; mountKey: string }
 export type GithubWork = {
   id: string
   repoId: string
-  kind: 'event' | 'issues'
+  kind: 'event' | 'issues' | 'pulls'
   event: string | null
   status: string
   createdAt: string

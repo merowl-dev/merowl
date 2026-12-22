@@ -1,9 +1,10 @@
 import type { Pool, PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 type Member = { workspaceId: string; userId: string }
+type Kind = 'event' | 'issues' | 'pulls'
 type Job = {
   id: string
-  kind: 'event' | 'issues'
+  kind: Kind
   repoId: string
   workspaceId: string
   userId: string
@@ -14,6 +15,37 @@ type Job = {
   event: string | null
   sample: unknown
   delivery: string
+}
+type PullLink = { issueNumber: number; relation: string; source: string }
+type PullFile = {
+  path: string
+  previousPath: string | null
+  status: string
+  additions: number
+  deletions: number
+  changes: number
+  patch: string | null
+  truncated: boolean
+}
+export type PullPush = {
+  number: number
+  title: string
+  body: string
+  state: 'open' | 'closed'
+  merged: boolean
+  draft: boolean
+  author: string | null
+  baseRef: string
+  headRef: string
+  baseSha: string
+  headSha: string
+  mergeBaseSha: string | null
+  compareError: string | null
+  filesTruncated: boolean
+  totalFiles: number
+  updatedAt: string
+  links: PullLink[]
+  files: PullFile[]
 }
 type Context = {
   remote: { fullName: string; remoteId: string; mountKey: string } | null
@@ -76,7 +108,7 @@ export function githubStore(pool: Pool, Fail: Fail) {
         [j.workspaceId, j.repoId, keys, j.grantId, j.version, j.userId],
       )
     ).rows[0]
-    if (!r || (j.grantId && !r.grantId) || (j.kind === 'issues' && !r.remote))
+    if (!r || (j.grantId && !r.grantId) || (j.kind !== 'event' && !r.remote))
       throw new Fail(403, 'SOURCE_DENIED')
     if (
       j.grantId &&
@@ -95,6 +127,69 @@ export function githubStore(pool: Pool, Fail: Fail) {
       ).rowCount
     )
       throw new Fail(409, 'STALE_JOB')
+  }
+  async function publishPulls(c: PoolClient, j: Job, pulls: PullPush[]) {
+    if (!pulls.length) return
+    const unique = [...new Map(pulls.map((p) => [p.number, p])).values()]
+    const numbers = unique.map((p) => p.number)
+    const rows = unique.map(({ links: _links, files: _files, ...p }) => p)
+    await c.query(
+      `INSERT INTO github_pulls(workspace_id,repo_id,number,title,body,state,merged,draft,author,base_ref,head_ref,base_sha,head_sha,merge_base_sha,compare_error,files_truncated,total_files,updated_at,fetched_at)
+ SELECT $1,$2,number,title,body,state,merged,draft,author,"baseRef","headRef","baseSha","headSha","mergeBaseSha","compareError","filesTruncated","totalFiles","updatedAt",now()
+ FROM jsonb_to_recordset($3::jsonb) AS x(number integer,title text,body text,state text,merged boolean,draft boolean,author text,"baseRef" text,"headRef" text,"baseSha" text,"headSha" text,"mergeBaseSha" text,"compareError" text,"filesTruncated" boolean,"totalFiles" integer,"updatedAt" timestamptz)
+ ON CONFLICT (workspace_id,repo_id,number) DO UPDATE SET title=EXCLUDED.title,body=EXCLUDED.body,state=EXCLUDED.state,merged=EXCLUDED.merged,draft=EXCLUDED.draft,author=EXCLUDED.author,base_ref=EXCLUDED.base_ref,head_ref=EXCLUDED.head_ref,base_sha=EXCLUDED.base_sha,head_sha=EXCLUDED.head_sha,
+ merge_base_sha=CASE WHEN EXCLUDED.state='open' THEN EXCLUDED.merge_base_sha ELSE github_pulls.merge_base_sha END,
+ compare_error=CASE WHEN EXCLUDED.state='open' THEN EXCLUDED.compare_error ELSE github_pulls.compare_error END,
+ files_truncated=CASE WHEN EXCLUDED.state='open' THEN EXCLUDED.files_truncated ELSE github_pulls.files_truncated END,
+ total_files=CASE WHEN EXCLUDED.state='open' THEN EXCLUDED.total_files ELSE github_pulls.total_files END,
+ updated_at=EXCLUDED.updated_at,fetched_at=now()`,
+      [j.workspaceId, j.repoId, JSON.stringify(rows)],
+    )
+    const links = unique.flatMap((p) =>
+      p.links.map((l) => ({
+        pullNumber: p.number,
+        issueNumber: l.issueNumber,
+        relation: l.relation,
+        source: l.source,
+      })),
+    )
+    await c.query(
+      'DELETE FROM github_pull_links WHERE workspace_id=$1 AND repo_id=$2 AND pull_number=ANY($3::integer[])',
+      [j.workspaceId, j.repoId, numbers],
+    )
+    if (links.length)
+      await c.query(
+        `INSERT INTO github_pull_links(workspace_id,repo_id,pull_number,issue_number,relation,source)
+ SELECT $1,$2,"pullNumber","issueNumber",relation,source FROM jsonb_to_recordset($3::jsonb) AS x("pullNumber" integer,"issueNumber" integer,relation text,source text)`,
+        [j.workspaceId, j.repoId, JSON.stringify(links)],
+      )
+    // 关闭或合并的 PR 不再调用 compare，保留上次已抓取的差异供历史报告核对。
+    const open = unique.filter((p) => p.state === 'open')
+    const openNumbers = open.map((p) => p.number)
+    const files = open.flatMap((p) =>
+      p.files.map((f) => ({
+        pullNumber: p.number,
+        path: f.path,
+        previousPath: f.previousPath,
+        status: f.status,
+        additions: f.additions,
+        deletions: f.deletions,
+        changes: f.changes,
+        patch: f.patch,
+        truncated: f.truncated,
+      })),
+    )
+    if (openNumbers.length)
+      await c.query(
+        'DELETE FROM github_pull_files WHERE workspace_id=$1 AND repo_id=$2 AND pull_number=ANY($3::integer[])',
+        [j.workspaceId, j.repoId, openNumbers],
+      )
+    if (files.length)
+      await c.query(
+        `INSERT INTO github_pull_files(workspace_id,repo_id,pull_number,path,previous_path,status,additions,deletions,changes,patch,truncated)
+ SELECT $1,$2,"pullNumber",path,"previousPath",status,additions,deletions,changes,patch,truncated FROM jsonb_to_recordset($3::jsonb) AS x("pullNumber" integer,path text,"previousPath" text,status text,additions integer,deletions integer,changes integer,patch text,truncated boolean)`,
+        [j.workspaceId, j.repoId, JSON.stringify(files)],
+      )
   }
   return {
     dashboard: (s: Member, keys: string[]) =>
@@ -125,7 +220,14 @@ export function githubStore(pool: Pool, Fail: Fail) {
         if (number && !rows.length) throw new Fail(404, 'NOT_FOUND')
         return rows
       }),
-    enqueue: (s: Member, repoId: string, keys: string[], key: string, app: boolean) =>
+    enqueue: (
+      s: Member,
+      repoId: string,
+      keys: string[],
+      key: string,
+      app: boolean,
+      kind: 'issues' | 'pulls' = 'issues',
+    ) =>
       tx(async (c) => {
         const remote = await repo(c, s, repoId, keys)
         const grant = app
@@ -137,14 +239,14 @@ export function githubStore(pool: Pool, Fail: Fail) {
             ).rows[0]
           : null
         if (app && !grant) throw new Fail(403, 'GRANT_REQUIRED')
-        const args = [s.workspaceId, repoId, key, s.userId, grant?.id ?? null]
+        const args = [s.workspaceId, repoId, key, s.userId, grant?.id ?? null, kind]
         const created = await c.query(
-          "INSERT INTO github_work(workspace_id,repo_id,delivery,actor_id,grant_id,kind) VALUES($1,$2,$3,$4,$5,'issues') ON CONFLICT DO NOTHING RETURNING id",
+          "INSERT INTO github_work(workspace_id,repo_id,delivery,actor_id,grant_id,kind) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id",
           args,
         )
         if (created.rowCount) return created.rows[0]
         const prior = await c.query(
-          "SELECT id FROM github_work WHERE workspace_id=$1 AND repo_id=$2 AND delivery=$3 AND actor_id=$4 AND grant_id IS NOT DISTINCT FROM $5 AND kind='issues'",
+          "SELECT id FROM github_work WHERE workspace_id=$1 AND repo_id=$2 AND delivery=$3 AND actor_id=$4 AND grant_id IS NOT DISTINCT FROM $5 AND kind=$6",
           args,
         )
         if (!prior.rowCount) throw new Fail(409, 'SYNC_IN_PROGRESS')
@@ -168,6 +270,7 @@ export function githubStore(pool: Pool, Fail: Fail) {
       keys: string[],
       result:
         | { issues: unknown[]; remaining: number | null; expires: string | null }
+        | { pulls: PullPush[]; remaining: number | null; expires: string | null }
         | { plan: object; matched: boolean },
     ) =>
       tx(async (c) => {
@@ -198,6 +301,8 @@ export function githubStore(pool: Pool, Fail: Fail) {
               [j.workspaceId, j.repoId, j.sample.number, j.userId, source.botId, j.version, j.grantId],
             )
           }
+        } else if ('pulls' in result) {
+          await publishPulls(c, j, result.pulls)
         } else {
           await c.query(
             "INSERT INTO bot_events(workspace_id,repo_id,bot_id,version,kind,delivery,event,plan) VALUES($1,$2,$3,$4,'github',$5,$6,$7) ON CONFLICT DO NOTHING",
@@ -233,14 +338,32 @@ export function githubStore(pool: Pool, Fail: Fail) {
                 source.botId,
               ],
             )
+          else if (result.matched && source.remote && j.event?.startsWith('pull_request'))
+            await c.query(
+              "INSERT INTO github_work(workspace_id,repo_id,delivery,actor_id,grant_id,kind,sample,version,bot_id) VALUES($1,$2,$3,$4,$5,'pulls',$6,$7,$8) ON CONFLICT DO NOTHING",
+              [
+                j.workspaceId,
+                j.repoId,
+                j.delivery,
+                j.userId,
+                j.grantId,
+                JSON.stringify({ pull: true }),
+                j.version,
+                source.botId,
+              ],
+            )
         }
+        const list =
+          'issues' in result ? result.issues : 'pulls' in result ? result.pulls : undefined
+        const remaining = 'issues' in result ? result.remaining : 'pulls' in result ? result.remaining : null
+        const expires = 'issues' in result ? result.expires : 'pulls' in result ? result.expires : null
         await c.query(
           "UPDATE github_work SET status='done',finished_at=now(),sample=NULL,lease=NULL,result_count=$2,remaining=$3,token_expires=$4,failure=NULL WHERE id=$1",
           [
             j.id,
-            'issues' in result ? result.issues.length : Number(result.matched),
-            'issues' in result ? result.remaining : null,
-            'issues' in result ? result.expires : null,
+            list ? list.length : Number('matched' in result ? result.matched : 0),
+            remaining,
+            expires,
           ],
         )
       }),
