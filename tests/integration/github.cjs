@@ -130,12 +130,33 @@ module.exports = async ({ client, call, get, base, session, projectId, workspace
       indexed,
       headers,
     })
+    await require('./pr-review.cjs')({
+      client,
+      call,
+      get,
+      base,
+      repoId,
+      workspaceId,
+      session,
+      store,
+      remote,
+      headers,
+    })
     assert.equal(
       (await call('DELETE', base + '/repositories/' + repoId, undefined, session, { 'if-match': '"1"' }))
         .statusCode,
       204,
     )
     assert.equal((await get(endpoint, session)).statusCode, 404)
+    assert.deepEqual(
+      (
+        await client.query(
+          'SELECT (SELECT count(*)::int FROM pull_reviews WHERE repo_id=$1) AS reviews, (SELECT count(*)::int FROM github_pulls WHERE repo_id=$1) AS pulls, (SELECT count(*)::int FROM github_pull_files WHERE repo_id=$1) AS files, (SELECT count(*)::int FROM github_pull_links WHERE repo_id=$1) AS links',
+          [repoId],
+        )
+      ).rows[0],
+      { reviews: 0, pulls: 0, files: 0, links: 0 },
+    )
   } finally {
     if (saved === undefined) delete process.env.MEROWL_GITHUB_REPOSITORIES
     else process.env.MEROWL_GITHUB_REPOSITORIES = saved
