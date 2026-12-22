@@ -4040,6 +4040,229 @@ paths:
                 $ref: '#/components/schemas/GithubIssue'
         default:
           $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/github/pulls/sync:
+    post:
+      operationId: syncGithubPulls
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      - name: Idempotency-Key
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: header
+      summary: 登记 PR 同步任务
+      responses:
+        '202':
+          description: 登记 PR 同步任务
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - id
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Id'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - access
+              properties:
+                access:
+                  enum:
+                  - public
+                  - installation
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/github/pulls:
+    get:
+      operationId: listGithubPulls
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      summary: 查询本地已同步 PR、显式关联与最新审查
+      responses:
+        '200':
+          description: 查询本地已同步 PR、显式关联与最新审查
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                - snapshot
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GithubPull'
+                  snapshot:
+                    type: object
+                    required:
+                    - id
+                    properties:
+                      id:
+                        type:
+                        - string
+                        - 'null'
+                        format: uuid
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/github/pulls/{number}:
+    get:
+      operationId: getGithubPull
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: number
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        in: path
+      summary: 读取 PR 详情、文件补丁与审查历史
+      responses:
+        '200':
+          description: 读取 PR 详情、文件补丁与审查历史
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GithubPullDetail'
+        default:
+          $ref: '#/components/responses/Problem'
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/github/pulls/{number}/reviews/estimate:
+    post:
+      operationId: estimatePrReview
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: number
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      summary: 预估 PR 审查证据、Token 与预留金额
+      responses:
+        '200':
+          description: 预估 PR 审查证据、Token 与预留金额
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrPreview'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - modelId
+              properties:
+                modelId:
+                  $ref: '#/components/schemas/Id'
+                issueNumber:
+                  type: integer
+                  minimum: 1
+                focus:
+                  type: string
+                  maxLength: 300
+              additionalProperties: false
+  /api/v1/workspaces/{workspaceId}/repositories/{repoId}/github/pulls/{number}/reviews/{id}/confirm:
+    post:
+      operationId: confirmPrReview
+      parameters:
+      - name: workspaceId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: repoId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - name: number
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+        in: path
+      - name: id
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: path
+      - $ref: '#/components/parameters/WebRequest'
+      - name: Idempotency-Key
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+        in: header
+      summary: 确认预估并排队 PR 审查
+      responses:
+        '202':
+          description: 已确认并进入审查队列
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrReview'
+        default:
+          $ref: '#/components/responses/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - confirmed
+              properties:
+                confirmed:
+                  const: true
+              additionalProperties: false
   /api/v1/workspaces/{workspaceId}/repositories/{repoId}/issues/cases:
     get:
       operationId: listIssueCases
@@ -4399,6 +4622,584 @@ components:
           type: string
         updatedAt:
           type: string
+    PullLink:
+      type: object
+      required:
+      - issueNumber
+      - relation
+      - source
+      properties:
+        issueNumber:
+          type: integer
+          minimum: 1
+        relation:
+          enum:
+          - fixes
+          - refs
+        source:
+          enum:
+          - title
+          - body
+    PullFile:
+      type: object
+      required:
+      - path
+      - previousPath
+      - status
+      - additions
+      - deletions
+      - changes
+      - patch
+      - truncated
+      properties:
+        path:
+          type: string
+        previousPath:
+          type:
+          - string
+          - 'null'
+        status:
+          type: string
+        additions:
+          type: integer
+          minimum: 0
+        deletions:
+          type: integer
+          minimum: 0
+        changes:
+          type: integer
+          minimum: 0
+        patch:
+          type:
+          - string
+          - 'null'
+        truncated:
+          type: boolean
+    PrFinding:
+      type: object
+      required:
+      - risk
+      - path
+      - line
+      - title
+      - detail
+      - suggestion
+      - excerpt
+      properties:
+        risk:
+          enum:
+          - high
+          - medium
+          - low
+        path:
+          type: string
+        line:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+        title:
+          type: string
+        detail:
+          type: string
+        suggestion:
+          type: string
+        excerpt:
+          type: string
+    PrReviewReport:
+      type: object
+      required:
+      - pullNumber
+      - headSha
+      - baseSha
+      - mergeBaseSha
+      - snapshotCommit
+      - issue
+      - summary
+      - impact
+      - issueAlignment
+      - requirements
+      - findings
+      - filesReviewed
+      - totalFiles
+      - testsChanged
+      - testsExecuted
+      - testGaps
+      - risks
+      - urgency
+      - recommendation
+      - missing
+      - warnings
+      - source
+      properties:
+        pullNumber:
+          type: integer
+          minimum: 1
+        headSha:
+          type: string
+        baseSha:
+          type: string
+        mergeBaseSha:
+          type: string
+        snapshotCommit:
+          type: string
+        issue:
+          oneOf:
+          - type: object
+            required:
+            - number
+            - title
+            - updatedAt
+            properties:
+              number:
+                type: integer
+                minimum: 1
+              title:
+                type: string
+              updatedAt:
+                type: string
+          - type: 'null'
+        summary:
+          type: string
+        impact:
+          type: string
+        issueAlignment:
+          type: string
+        requirements:
+          type: array
+          items:
+            type: string
+        findings:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrFinding'
+        filesReviewed:
+          type: integer
+          minimum: 0
+        totalFiles:
+          type: integer
+          minimum: 0
+        testsChanged:
+          type: array
+          items:
+            type: string
+        testsExecuted:
+          enum:
+          - not_run
+        testGaps:
+          type: array
+          items:
+            type: string
+        risks:
+          type: array
+          items:
+            type: string
+        urgency:
+          enum:
+          - unknown
+        recommendation:
+          enum:
+          - approve
+          - attention
+          - changes
+          - defer
+          - unknown
+        missing:
+          type: array
+          items:
+            type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        source:
+          enum:
+          - model
+          - fallback
+    PrReview:
+      type: object
+      required:
+      - id
+      - pullNumber
+      - version
+      - status
+      - modelId
+      - model
+      - endpoint
+      - headSha
+      - baseSha
+      - mergeBaseSha
+      - snapshotCommit
+      - issueNumber
+      - issueUpdatedAt
+      - focus
+      - estimate
+      - ceiling
+      - reserved
+      - inputTokens
+      - outputTokens
+      - cost
+      - failure
+      - expires
+      - createdAt
+      - finishedAt
+      - stale
+      - staleReasons
+      - report
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        pullNumber:
+          type: integer
+          minimum: 1
+        version:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+        status:
+          enum:
+          - preview
+          - queued
+          - sending
+          - done
+          - failed
+          - unknown
+        modelId:
+          $ref: '#/components/schemas/Id'
+        model:
+          type: string
+        endpoint:
+          type: string
+        headSha:
+          type: string
+        baseSha:
+          type: string
+        mergeBaseSha:
+          type: string
+        snapshotCommit:
+          type: string
+        issueNumber:
+          type:
+          - integer
+          - 'null'
+        issueUpdatedAt:
+          type:
+          - string
+          - 'null'
+        focus:
+          type: string
+        estimate:
+          type: integer
+          minimum: 0
+        ceiling:
+          type: integer
+          minimum: 0
+        reserved:
+          type: string
+        inputTokens:
+          type:
+          - integer
+          - 'null'
+        outputTokens:
+          type:
+          - integer
+          - 'null'
+        cost:
+          type:
+          - string
+          - 'null'
+        failure:
+          type:
+          - string
+          - 'null'
+        expires:
+          type: string
+        createdAt:
+          type: string
+        finishedAt:
+          type:
+          - string
+          - 'null'
+        stale:
+          type: boolean
+        staleReasons:
+          type: array
+          items:
+            type: string
+        report:
+          oneOf:
+          - $ref: '#/components/schemas/PrReviewReport'
+          - type: 'null'
+    GithubPull:
+      type: object
+      required:
+      - number
+      - title
+      - body
+      - state
+      - merged
+      - draft
+      - author
+      - baseRef
+      - headRef
+      - baseSha
+      - headSha
+      - mergeBaseSha
+      - compareError
+      - filesTruncated
+      - totalFiles
+      - updatedAt
+      - fetchedAt
+      - links
+      properties:
+        number:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+        body:
+          type: string
+        state:
+          enum:
+          - open
+          - closed
+        merged:
+          type: boolean
+        draft:
+          type: boolean
+        author:
+          type:
+          - string
+          - 'null'
+        baseRef:
+          type: string
+        headRef:
+          type: string
+        baseSha:
+          type: string
+        headSha:
+          type: string
+        mergeBaseSha:
+          type:
+          - string
+          - 'null'
+        compareError:
+          type:
+          - string
+          - 'null'
+        filesTruncated:
+          type: boolean
+        totalFiles:
+          type: integer
+          minimum: 0
+        updatedAt:
+          type: string
+        fetchedAt:
+          type: string
+        links:
+          type: array
+          items:
+            $ref: '#/components/schemas/PullLink'
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/PullFile'
+        latest:
+          oneOf:
+          - $ref: '#/components/schemas/PrReview'
+          - type: 'null'
+        stale:
+          type: boolean
+        staleReasons:
+          type: array
+          items:
+            type: string
+    GithubPullDetail:
+      allOf:
+      - $ref: '#/components/schemas/GithubPull'
+      - type: object
+        required:
+        - files
+        - reviews
+        - latest
+        - stale
+        - staleReasons
+        properties:
+          files:
+            type: array
+            items:
+              $ref: '#/components/schemas/PullFile'
+          reviews:
+            type: array
+            items:
+              $ref: '#/components/schemas/PrReview'
+          latest:
+            oneOf:
+            - $ref: '#/components/schemas/PrReview'
+            - type: 'null'
+          stale:
+            type: boolean
+          staleReasons:
+            type: array
+            items:
+              type: string
+    PrEvidence:
+      type: object
+      required:
+      - id
+      - kind
+      - path
+      - excerpt
+      properties:
+        id:
+          type: string
+        kind:
+          enum:
+          - diff
+          - base
+          - test
+          - caller
+        path:
+          type: string
+        excerpt:
+          type: string
+    PrPreview:
+      type: object
+      required:
+      - review
+      - evidence
+      - context
+      properties:
+        review:
+          $ref: '#/components/schemas/PrReview'
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrEvidence'
+        context:
+          type: object
+          required:
+          - focus
+          - snapshot
+          - pull
+          - issue
+          - links
+          - changedFiles
+          - totalFiles
+          - filesTruncated
+          properties:
+            focus:
+              type: string
+            snapshot:
+              type: object
+              required:
+              - id
+              - commit
+              properties:
+                id:
+                  $ref: '#/components/schemas/Id'
+                commit:
+                  type: string
+            pull:
+              type: object
+              required:
+              - number
+              - title
+              - body
+              - state
+              - merged
+              - draft
+              - author
+              - baseRef
+              - headRef
+              - baseSha
+              - headSha
+              - mergeBaseSha
+              properties:
+                number:
+                  type: integer
+                  minimum: 1
+                title:
+                  type: string
+                body:
+                  type: string
+                state:
+                  type: string
+                merged:
+                  type: boolean
+                draft:
+                  type: boolean
+                author:
+                  type:
+                  - string
+                  - 'null'
+                baseRef:
+                  type: string
+                headRef:
+                  type: string
+                baseSha:
+                  type: string
+                headSha:
+                  type: string
+                mergeBaseSha:
+                  type: string
+            issue:
+              oneOf:
+              - type: object
+                required:
+                - number
+                - title
+                - body
+                - state
+                - updatedAt
+                properties:
+                  number:
+                    type: integer
+                    minimum: 1
+                  title:
+                    type: string
+                  body:
+                    type: string
+                  state:
+                    type: string
+                  updatedAt:
+                    type: string
+              - type: 'null'
+            links:
+              type: array
+              items:
+                $ref: '#/components/schemas/PullLink'
+            changedFiles:
+              type: array
+              items:
+                type: object
+                required:
+                - path
+                - status
+                - additions
+                - deletions
+                - truncated
+                properties:
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  additions:
+                    type: integer
+                    minimum: 0
+                  deletions:
+                    type: integer
+                    minimum: 0
+                  previousPath:
+                    type: string
+                  truncated:
+                    type: boolean
+            totalFiles:
+              type: integer
+              minimum: 0
+            filesTruncated:
+              type: boolean
     EventRules:
       type: object
       required:

@@ -8,6 +8,11 @@ import {
   totalLimit,
   analysisPrompt,
   maxPromptBytes,
+  fitPrEvidence,
+  prMaxPromptBytes,
+  prOutputLimit,
+  prPrompt,
+  prReviewSystem,
 } from '@merowl/core'
 import { batchQuestion } from '@merowl/storage'
 import { eventPlan } from '@merowl/core'
@@ -401,6 +406,73 @@ export async function authRoutes(app: FastifyInstance) {
     const s = await codeScope(req),
       n = parse(z.object({ number: z.coerce.number().int().min(1).max(2147483647) }), req.params)
     return (await store.github.issues(s, s.repoId, s.keys, n.number))[0]
+  })
+  app.post(repoBase + '/github/pulls/sync', async (req, reply) => {
+    const s = await codeScope(req),
+      key = parse(z.string().uuid(), req.headers['idempotency-key'])
+    const input = parse(contract.prSync, req.body)
+    return reply
+      .code(202)
+      .send(
+        await store.github.enqueue(
+          s,
+          s.repoId,
+          s.keys,
+          key,
+          input.access === 'installation',
+          'pulls',
+        ),
+      )
+  })
+  app.get(repoBase + '/github/pulls', async (req) => store.pulls.list(await codeScope(req)))
+  const pullPath = repoBase + '/github/pulls/:number'
+  const pullId = (req: FastifyRequest) => {
+    const input = parse(z.object({ number: z.coerce.number().int().min(1).max(2147483647) }), req.params)
+    return input.number
+  }
+  app.get(pullPath, async (req) => store.pulls.detail(await codeScope(req), pullId(req)))
+  app.post(pullPath + '/reviews/estimate', async (req) => {
+    const s = await codeScope(req),
+      input = parse(contract.prEstimate, req.body)
+    return store.pulls.preview(
+      s,
+      pullId(req),
+      { modelId: input.modelId, issueNumber: input.issueNumber, focus: input.focus ?? '' },
+      permitted,
+      (data, m) => {
+        let fit: ReturnType<typeof fitPrEvidence>
+        try {
+          fit = fitPrEvidence(data)
+        } catch (e) {
+          if (e instanceof Error && e.message === 'CONTEXT_LIMIT')
+            throw new Problem(422, 'CONTEXT_LIMIT')
+          throw e
+        }
+        const size = estimateTokens(prPrompt(fit.context, fit.evidence), prReviewSystem())
+        if (size.ceiling > prMaxPromptBytes) throw new Problem(422, 'CONTEXT_LIMIT')
+        return {
+          context: fit.context,
+          evidence: fit.evidence,
+          estimate: size.estimate,
+          ceiling: size.ceiling,
+          reserved: cost(size.ceiling, prOutputLimit, m),
+        }
+      },
+    )
+  })
+  app.post(pullPath + '/reviews/:id/confirm', async (req, reply) => {
+    const s = await codeScope(req)
+    const params = parse(
+      z.object({
+        number: z.coerce.number().int().min(1).max(2147483647),
+        id: z.string().uuid(),
+      }),
+      req.params,
+    )
+    parse(contract.prConfirm, req.body)
+    const key = parse(z.string().uuid(), req.headers['idempotency-key'])
+    const review = await store.pulls.confirm(s, params.number, params.id, key, permitted)
+    return reply.code(202).send(review)
   })
   app.get(repoBase + '/issues/cases', async (req) => ({
     items: await store.cases.list(await codeScope(req)),
