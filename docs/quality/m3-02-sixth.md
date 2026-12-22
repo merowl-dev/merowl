@@ -21,7 +21,7 @@
 
 ## 未执行与待验收
 
-- 集成测试 `tests/integration/issue-center.cjs` 已补充“带凭证计费复核模型通过预览、停用凭证后拒绝”用例，但本环境没有 PostgreSQL 与 Redis，未执行 `pnpm test:integration`；需在隔离测试库复核。
+- 集成测试 `tests/integration/issue-center.cjs` 已补充“带凭证计费复核模型通过预览、停用凭证后拒绝”用例。2026-12-22 在本地 Docker 临时 `postgres:17-alpine` 空库执行 `pnpm test:integration` 通过（8/8）；未配置 `REDIS_HOST` 时无需 Redis。复核价格字段为 `numeric(14,4)` 字符串，测试改用数值断言。
 - 未连接目标服务器，未执行真实直收切换、Nginx 重载、暂存恢复、`--apply` 切换或 `--rollback`。恢复脚本只通过语法与静态检查，需按迁移方案在目标实例演练并记录。
 - 未调用任何外部模型或远程端点；当前仍只有本地离线模型试点记录。主分析与独立复核的真实双模型对照需要在获得端点与授权后执行。
 - 真实 Issue 样本目前只有公开试点仓库的两条工单，未达到测试规范要求的 10 组经许可历史 Issue 与修复 PR；`--live` 未对真实样本执行，避免改变“只发送合成内容”的承诺。
